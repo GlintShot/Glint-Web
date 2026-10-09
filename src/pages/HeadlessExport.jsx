@@ -21,7 +21,7 @@ import {
 export default function HeadlessExport() {
   const [params] = useSearchParams();
   const templateId = params.get('template') || 'blink-play';
-  const exportName = params.get('name') || 'glint';
+  const exportName = params.get('app') || params.get('name') || 'glint';
   const fastlane = params.get('layout') === 'fastlane';
   const locale = params.get('locale') || null;
   const [status, setStatus] = useState('Waiting for screenshots…');
@@ -86,7 +86,7 @@ export default function HeadlessExport() {
         done({
           ok: true,
           zipBase64,
-          zipName: 'Glint-ss.zip',
+          zipName: zipFileName(exportName),
           filenames,
           count: dataUrls.length,
           store,
