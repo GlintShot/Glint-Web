@@ -3,14 +3,27 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 const WS_URL = 'ws://localhost:7700';
 const STORAGE_KEY = 'glint_bridge_token';
 
+function isBrowserUrl(u) {
+  return (
+    typeof u === 'string' &&
+    (u.startsWith('data:') ||
+      u.startsWith('blob:') ||
+      u.startsWith('http://') ||
+      u.startsWith('https://'))
+  );
+}
+
 export function useGLINTBridge() {
   const [connected, setConnected] = useState(false);
   const [pairing, setPairing] = useState(false);
   const [error, setError] = useState(null);
   const [screenshots, setScreenshots] = useState([]);
   const [devices, setDevices] = useState([]);
+  const [streaming, setStreaming] = useState(false);
+  const [liveFrame, setLiveFrame] = useState(null);
   const wsRef = useRef(null);
   const connectedRef = useRef(false);
+  const streamingRef = useRef(false);
   const tokenRef = useRef(localStorage.getItem(STORAGE_KEY) || '');
 
   const connect = useCallback((token) => {
@@ -25,6 +38,9 @@ export function useGLINTBridge() {
 
     setPairing(true);
     setError(null);
+    setStreaming(false);
+    streamingRef.current = false;
+    setLiveFrame(null);
 
     const ws = new WebSocket(WS_URL);
     wsRef.current = ws;
@@ -38,7 +54,7 @@ export function useGLINTBridge() {
       try {
         msg = JSON.parse(event.data);
       } catch {
-        return; // Ignore non-JSON messages
+        return;
       }
 
       if (msg.type === 'paired' && msg.success) {
@@ -56,16 +72,33 @@ export function useGLINTBridge() {
         return;
       }
 
-      const isBrowserUrl = (u) =>
-        typeof u === 'string' &&
-        (u.startsWith('data:') ||
-          u.startsWith('blob:') ||
-          u.startsWith('http://') ||
-          u.startsWith('https://'));
+      if (msg.type === 'error' && msg.message) {
+        setError(msg.message);
+        return;
+      }
+
+      if (msg.type === 'stream_started') {
+        streamingRef.current = true;
+        setStreaming(true);
+        setError(null);
+        return;
+      }
+
+      if (msg.type === 'stream_stopped') {
+        streamingRef.current = false;
+        setStreaming(false);
+        return;
+      }
+
+      if (msg.type === 'live_frame') {
+        if (isBrowserUrl(msg.data_url)) setLiveFrame(msg.data_url);
+        return;
+      }
 
       if (msg.type === 'screenshot') {
         if (isBrowserUrl(msg.data_url)) {
           setScreenshots((prev) => [...prev, msg.data_url]);
+          setError(null);
         } else {
           setError('Bridge sent no image data. Update Glint Bridge and capture again.');
         }
@@ -80,14 +113,18 @@ export function useGLINTBridge() {
 
     ws.onclose = () => {
       connectedRef.current = false;
+      streamingRef.current = false;
       setConnected(false);
       setPairing(false);
+      setStreaming(false);
     };
 
     ws.onerror = () => {
       connectedRef.current = false;
+      streamingRef.current = false;
       setConnected(false);
       setPairing(false);
+      setStreaming(false);
       setError('Cannot reach Glint Bridge. Is it running?');
     };
   }, []);
@@ -95,7 +132,7 @@ export function useGLINTBridge() {
   useEffect(() => {
     connect();
     return () => wsRef.current?.close();
-  }, []);
+  }, [connect]);
 
   const send = useCallback((data) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -105,10 +142,41 @@ export function useGLINTBridge() {
 
   const captureSingle = useCallback(() => send({ action: 'capture_single' }), [send]);
   const captureBatch = useCallback((count = 5) => send({ action: 'capture_batch', count }), [send]);
-  const crawlApp = useCallback((pkg, maxScreens = 20) => send({ action: 'crawl', package: pkg, max_screens: maxScreens }), [send]);
+  const crawlApp = useCallback(
+    (pkg, maxScreens = 20) => send({ action: 'crawl', package: pkg, max_screens: maxScreens }),
+    [send],
+  );
   const getSession = useCallback(() => send({ action: 'get_session' }), [send]);
   const listDevices = useCallback(() => send({ action: 'list_devices' }), [send]);
-  const connectWifi = useCallback((ip, port = 5555) => send({ action: 'connect_wifi', ip, port }), [send]);
+  const connectWifi = useCallback(
+    (ip, port = 5555) => send({ action: 'connect_wifi', ip, port }),
+    [send],
+  );
+
+  const startStream = useCallback(
+    (opts = {}) => {
+      setError(null);
+      send({
+        action: 'stream_start',
+        serial: opts.serial || undefined,
+        interval: opts.interval,
+        max_width: opts.maxWidth,
+        quality: opts.quality,
+      });
+    },
+    [send],
+  );
+
+  const stopStream = useCallback(() => {
+    send({ action: 'stream_stop' });
+    streamingRef.current = false;
+    setStreaming(false);
+  }, [send]);
+
+  /** Full-res PNG snap into the board (same path as Capture from Device). */
+  const snap = useCallback(() => {
+    captureSingle();
+  }, [captureSingle]);
 
   return {
     connected,
@@ -116,6 +184,8 @@ export function useGLINTBridge() {
     error,
     screenshots,
     devices,
+    streaming,
+    liveFrame,
     connect,
     captureSingle,
     captureBatch,
@@ -123,5 +193,8 @@ export function useGLINTBridge() {
     getSession,
     listDevices,
     connectWifi,
+    startStream,
+    stopStream,
+    snap,
   };
 }

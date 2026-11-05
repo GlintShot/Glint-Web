@@ -18,6 +18,7 @@ import UploadZone from '../components/UploadZone';
 import DeviceContextMenu from '../components/DeviceContextMenu';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { useGLINTBridge } from '../hooks/useGlintBridge';
+import LiveMirrorPanel from '../components/LiveMirrorPanel';
 import {
   useFrames,
   framesFromTemplate,
@@ -1600,14 +1601,22 @@ export default function Editor() {
           )}
           <span
             className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-              bridge.connected
-                ? 'bg-green-500/15 text-green-600 dark:text-green-400'
-                : bridge.pairing
-                  ? 'bg-yellow-500/15 text-yellow-600 dark:text-yellow-400'
-                  : 'bg-glint-surface-2 text-glint-text-secondary'
+              bridge.streaming
+                ? 'bg-red-500/15 text-red-600 dark:text-red-400'
+                : bridge.connected
+                  ? 'bg-green-500/15 text-green-600 dark:text-green-400'
+                  : bridge.pairing
+                    ? 'bg-yellow-500/15 text-yellow-600 dark:text-yellow-400'
+                    : 'bg-glint-surface-2 text-glint-text-secondary'
             }`}
           >
-            {bridge.connected ? 'Connected' : bridge.pairing ? 'Pairing...' : 'Offline'}
+            {bridge.streaming
+              ? 'Live'
+              : bridge.connected
+                ? 'Connected'
+                : bridge.pairing
+                  ? 'Pairing...'
+                  : 'Offline'}
           </span>
           <button
             type="button"
@@ -1814,14 +1823,15 @@ export default function Editor() {
                     onImport={handleSessionImport}
                     onProjectImport={handleProjectImport}
                   />
-                  {bridge.connected && (
-                    <button
-                      onClick={() => bridge.captureSingle()}
-                      className="w-full px-3 py-1.5 glint-btn-primary rounded-lg text-xs"
-                    >
-                      Capture from Device
-                    </button>
-                  )}
+                  <LiveMirrorPanel
+                    connected={bridge.connected}
+                    streaming={bridge.streaming}
+                    liveFrame={bridge.liveFrame}
+                    error={bridge.connected ? bridge.error : null}
+                    onStart={() => bridge.startStream()}
+                    onStop={() => bridge.stopStream()}
+                    onSnap={() => bridge.snap()}
+                  />
                   <AssetLibraryPanel
                     assets={assetLibrary}
                     frameCount={frames.length}
