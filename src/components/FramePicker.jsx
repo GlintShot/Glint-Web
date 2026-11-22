@@ -1,5 +1,5 @@
 import { useState, useRef, useMemo } from 'react';
-import { Smartphone, Tablet, Tv, Watch, Image, Minus, Monitor } from 'lucide-react';
+import { Smartphone, Tablet, Image, Minus } from 'lucide-react';
 import { framesForStore } from '../utils/frameMeta';
 
 const ICONS = {
@@ -8,7 +8,6 @@ const ICONS = {
   'galaxy-s24': Smartphone,
   'galaxy-s21': Smartphone,
   'galaxy-s21-ultra': Smartphone,
-  tv: Tv,
   'iphone16-pro-max': Smartphone,
   'iphone16-pro': Smartphone,
   'iphone13-pro-max': Smartphone,
@@ -16,8 +15,6 @@ const ICONS = {
   'ipad-pro-13': Tablet,
   'ipad-pro': Tablet,
   'ipad-air-2020': Tablet,
-  wear: Watch,
-  chromebook: Monitor,
 };
 
 export default function FramePicker({ selected, onChange, store }) {

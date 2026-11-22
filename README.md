@@ -14,7 +14,7 @@ Store listings need sharp, on-size frames. Glint Web is the place you design the
 | | |
 |---|---|
 | **Drop & go** | Drop PNGs or import a screenshot folder |
-| **Templates** | Play Store & App Store packs (phone, tablet, TV, Wear, Chromebook, iPhone, iPad) |
+| **Templates** | Play Store & App Store packs (Android phone, iPhone, iPad) |
 | **Frames board** | 1–10 store-size artboards - not an infinite canvas |
 | **Polish** | Captions, colors, device bezels, scale, rotation, layers |
 | **Export** | Store PNG ZIP · editable `.glint` project · handoff for on-device preview |

@@ -21,16 +21,6 @@ const STORES = {
     canvas: { width: 2048, height: 2732 },
     frame: 'ipad-pro-13',
   },
-  'play/tablet-7': {
-    store: 'play/tablet-7',
-    canvas: { width: 1200, height: 1920 },
-    frame: 'ipad-pro',
-  },
-  'play/tablet-10': {
-    store: 'play/tablet-10',
-    canvas: { width: 1600, height: 2560 },
-    frame: 'ipad-pro-13',
-  },
 };
 
 const X_KEYS = new Set(['left', 'width', 'marginLeft', 'rx']);
@@ -81,8 +71,6 @@ function idSuffixFor(storeKey) {
     'play/phone': 'play',
     'ios/iphone': 'ios',
     'ios/ipad': 'tablet',
-    'play/tablet-7': 'tablet-7',
-    'play/tablet-10': 'tablet-10',
   };
   return map[storeKey] || storeKey.replace('/', '-');
 }

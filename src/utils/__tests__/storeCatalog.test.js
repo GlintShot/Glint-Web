@@ -16,12 +16,15 @@ describe('storeCatalog', () => {
     expect(PLATFORMS.map((p) => p.id)).toEqual(['play', 'ios']);
   });
 
-  it('exposes every canonical store target', () => {
-    expect(STORE_TARGET_IDS).toContain('play/phone');
-    expect(STORE_TARGET_IDS).toContain('play/tv');
-    expect(STORE_TARGET_IDS).toContain('ios/iphone');
-    expect(STORE_TARGET_IDS).toContain('ios/ipad');
-    expect(STORE_TARGET_IDS).toHaveLength(8);
+  it('exposes exactly the three shipping store targets', () => {
+    expect(STORE_TARGET_IDS).toEqual(['play/phone', 'ios/iphone', 'ios/ipad']);
+  });
+
+  it('does not model shelved form factors', () => {
+    for (const shelved of ['play/tv', 'play/wear', 'play/chromebook', 'play/tablet-7', 'play/tablet-10']) {
+      expect(STORE_TARGET_IDS).not.toContain(shelved);
+      expect(STORE_TARGETS[shelved]).toBeUndefined();
+    }
   });
 
   it('resolves legacy flat keys to canonical ids', () => {
@@ -42,8 +45,14 @@ describe('storeCatalog', () => {
   });
 
   it('keeps already-canonical ids', () => {
-    expect(resolveStoreKey('play/wear')).toBe('play/wear');
+    expect(resolveStoreKey('play/phone')).toBe('play/phone');
     expect(resolveStoreKey('ios/ipad')).toBe('ios/ipad');
+  });
+
+  it('degrades a shelved store key to the Play phone default', () => {
+    expect(resolveStoreKey('play/tv')).toBe('play/phone');
+    expect(resolveStoreKey('play/wear')).toBe('play/phone');
+    expect(resolveStoreKey('play/tablet-10')).toBe('play/phone');
   });
 
   it('returns catalog metadata for targets', () => {
@@ -52,15 +61,16 @@ describe('storeCatalog', () => {
     expect(phone.height).toBe(1920);
     expect(phone.fastlaneFolder).toBe('phoneScreenshots');
 
-    const tv = getStoreTarget('play/tv');
-    expect(tv.landscape).toBe(true);
-    expect(tv.width).toBe(1920);
+    const ipad = getStoreTarget('ios/ipad');
+    expect(ipad.width).toBe(2048);
+    expect(ipad.height).toBe(2732);
+    expect(ipad.fastlaneFolder).toBe('tabletScreenshots');
   });
 
   it('lists devices for a platform', () => {
     const play = devicesForPlatform('play');
     expect(play.every((d) => d.platform === 'play')).toBe(true);
-    expect(play).toHaveLength(6);
+    expect(play.map((d) => d.id)).toEqual(['play/phone']);
 
     const ios = devicesForPlatform('ios');
     expect(ios.map((d) => d.id)).toEqual(['ios/iphone', 'ios/ipad']);
@@ -86,7 +96,7 @@ describe('storeCatalog', () => {
   it('filters templates by platform or device', () => {
     const templates = [
       { id: 'a', store: 'play' },
-      { id: 'b', store: 'play/tv' },
+      { id: 'b', store: 'play/phone' },
       { id: 'c', store: 'ios' },
       { id: 'd', store: 'ios/ipad' },
     ];
@@ -100,7 +110,7 @@ describe('storeCatalog', () => {
   it('builds browse filter ids', () => {
     expect(browseFilterId('all', 'all')).toBe('all');
     expect(browseFilterId('play', 'all')).toBe('play');
-    expect(browseFilterId('play', 'play/tv')).toBe('play/tv');
+    expect(browseFilterId('ios', 'ios/ipad')).toBe('ios/ipad');
   });
 
   it('keeps STORE_TARGETS ids self-consistent', () => {

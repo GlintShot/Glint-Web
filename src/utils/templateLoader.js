@@ -76,12 +76,6 @@ export const TEMPLATE_IDS = [
   'ios-dark',
   // App Store iPad
   'tablet-showcase',
-  // Play form-factor 5-slide sets
-  'play-tablet-7',
-  'play-tablet-10',
-  'play-tv',
-  'play-wear',
-  'play-chromebook',
 ];
 
 /**

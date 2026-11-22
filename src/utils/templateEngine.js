@@ -64,7 +64,7 @@ async function addScreenshotLayer(canvas, screenshotUrl, layer, canvasW, canvasH
   const iw = img.width || 1;
   const ih = img.height || 1;
 
-  // Absolute box (tablet / wear / chromebook packs author left/top/width/height).
+  // Absolute box (tablet packs author left/top/width/height).
   const hasBox =
     layer.width != null &&
     layer.height != null &&

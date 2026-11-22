@@ -114,17 +114,6 @@ export const FRAME_INSETS = {
     width: 1840,
     height: 3600,
   },
-  /** Landscape TV / monitor bezel for Play TV listings. */
-  tv: {
-    ext: 'svg',
-    top: 40,
-    right: 48,
-    bottom: 176,
-    left: 48,
-    rx: 8,
-    width: 1920,
-    height: 1200,
-  },
 };
 
 /**
@@ -179,24 +168,18 @@ export const DEVICE_FRAME_OPTIONS = [
   { id: 'galaxy-s24', label: 'Galaxy S24', platforms: ['play'], formFactors: ['phone'] },
   { id: 'galaxy-s21', label: 'Galaxy S21', platforms: ['play'], formFactors: ['phone'] },
   { id: 'galaxy-s21-ultra', label: 'Galaxy S21 Ultra', platforms: ['play'], formFactors: ['phone'] },
-  { id: 'tv', label: 'TV', platforms: ['play'], formFactors: ['tv'] },
   { id: 'iphone16-pro-max', label: 'iPhone 16 Pro Max', platforms: ['ios'], formFactors: ['iphone'] },
   { id: 'iphone16-pro', label: 'iPhone 16 Pro', platforms: ['ios'], formFactors: ['iphone'] },
   { id: 'iphone13-pro-max', label: 'iPhone 13 Pro Max', platforms: ['ios'], formFactors: ['iphone'] },
   { id: 'iphone13-pro', label: 'iPhone 13 Pro', platforms: ['ios'], formFactors: ['iphone'] },
-  { id: 'ipad-pro-13', label: 'iPad Pro 13"', platforms: ['ios', 'play'], formFactors: ['ipad', 'tablet', 'chromebook'] },
-  { id: 'ipad-pro', label: 'iPad Pro 11"', platforms: ['ios', 'play'], formFactors: ['ipad', 'tablet'] },
-  { id: 'ipad-air-2020', label: 'iPad Air', platforms: ['ios', 'play'], formFactors: ['ipad', 'tablet'] },
+  { id: 'ipad-pro-13', label: 'iPad Pro 13"', platforms: ['ios'], formFactors: ['ipad'] },
+  { id: 'ipad-pro', label: 'iPad Pro 11"', platforms: ['ios'], formFactors: ['ipad'] },
+  { id: 'ipad-air-2020', label: 'iPad Air', platforms: ['ios'], formFactors: ['ipad'] },
 ];
 
 /** Map store target device → form factor used by DEVICE_FRAME_OPTIONS. */
 export const STORE_FORM_FACTOR = {
   phone: 'phone',
-  'tablet-7': 'tablet',
-  'tablet-10': 'tablet',
-  tv: 'tv',
-  wear: 'wear',
-  chromebook: 'chromebook',
   iphone: 'iphone',
   ipad: 'ipad',
 };
@@ -215,7 +198,7 @@ export function getFrameMeta(frameId) {
 /**
  * Device bezels allowed for a store target (platform/device).
  * Always includes None (user can still clear chrome in Design).
- * Play tablets / Chromebook share iPad-class bezels; Wear uses Simple Dark.
+ * Only the three shipping slots are modelled: Play phone, iPhone, iPad.
  */
 export function framesForStore(storeOrTarget) {
   let platform = null;

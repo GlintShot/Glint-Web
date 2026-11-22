@@ -17,22 +17,23 @@ describe('frameMeta', () => {
     expect(frames.some((f) => f.id === 'pixel9')).toBe(true);
   });
 
-  it('restricts TV to TV + None', () => {
-    const frames = framesForStore('play/tv');
-    const ids = frames.map((f) => f.id);
+  it('offers iPad bezels only for the App Store iPad slot', () => {
+    const ids = framesForStore('ios/ipad').map((f) => f.id);
     expect(ids).toContain(null);
-    expect(ids).toContain('tv');
+    expect(ids).toContain('ipad-pro-13');
     expect(ids).not.toContain('pixel9');
   });
 
-  it('offers None for Wear OS listings (no frame available)', () => {
-    expect(framesForStore('play/wear').map((f) => f.id)).toEqual([null]);
+  it('offers iPhone bezels for the App Store iPhone slot', () => {
+    const ids = framesForStore('ios/iphone').map((f) => f.id);
+    expect(ids).toContain('iphone16-pro-max');
+    expect(ids).not.toContain('ipad-pro-13');
   });
 
-  it('offers tablet bezels for Play tablets', () => {
-    const ids = framesForStore('play/tablet-7').map((f) => f.id);
-    expect(ids).toContain(null);
-    expect(ids).toContain('ipad-pro');
+  it('offers only None for a shelved form factor', () => {
+    for (const shelved of ['play/tv', 'play/wear', 'play/chromebook', 'play/tablet-7', 'play/tablet-10']) {
+      expect(framesForStore(shelved).map((f) => f.id)).toEqual([null]);
+    }
   });
 
   it('validates and resolves frames for a store', () => {

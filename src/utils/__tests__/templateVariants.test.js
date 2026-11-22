@@ -46,14 +46,10 @@ describe('templateVariants', () => {
     expect(all[0].slides[0].layers[1].frame).toBe('pixel9');
   });
 
-  it('scales using STORE_TARGETS for wear and tv', () => {
-    const wear = buildStoreVariant(baseTemplate, 'play/wear');
-    expect(wear.store).toBe('play/wear');
-    expect(wear.canvas).toEqual({ width: 450, height: 450 });
-    expect(wear.id).toBe('demo-play-wear');
-
-    const tv = buildStoreVariant(baseTemplate, 'play/tv');
-    expect(tv.canvas).toEqual({ width: 1920, height: 1080 });
+  it('refuses shelved form factors instead of scaling into them', () => {
+    for (const shelved of ['play/tv', 'play/wear', 'play/tablet-7', 'play/tablet-10']) {
+      expect(() => buildStoreVariant(baseTemplate, shelved)).toThrow(/Unknown store/);
+    }
   });
 
   it('throws on unknown store keys', () => {

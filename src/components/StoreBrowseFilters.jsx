@@ -1,19 +1,23 @@
-import { Smartphone, Tablet, Tv, Watch, Laptop } from 'lucide-react';
+import { Smartphone, Tablet } from 'lucide-react';
 import { resolveStoreKey } from '../utils/storeCatalog';
 
 /**
  * Device-based filter chips for template browsing.
- * Users pick by device type (iPhone, Android, iPad) not by store.
+ * Users pick by device type (Android phone, iPhone, iPad) not by store.
+ *
+ * Scope is deliberate: only the three shipping slots are offered here — Android
+ * phone, iPhone, iPad. Play's 7"/10" tablet, TV, Wear OS and Chromebook slots were
+ * removed from the product (catalog, frames, template packs and gallery) because
+ * they have no shipped design work and no store mandate.
+ *
+ * If a shelf slot ever comes back, restore it in storeCatalog + frameMeta + a
+ * template pack together — never add a "coming soon" chip on its own.
  */
 
 const DEVICE_FILTERS = [
   { id: 'android-phone', label: 'Android Phone', icon: Smartphone, stores: ['play/phone'] },
   { id: 'iphone', label: 'iPhone', icon: Smartphone, stores: ['ios/iphone'] },
   { id: 'ipad', label: 'iPad', icon: Tablet, stores: ['ios/ipad'] },
-  { id: 'tablet', label: 'Tablet', icon: Tablet, stores: ['play/tablet-7', 'play/tablet-10'], disabled: true },
-  { id: 'tv', label: 'TV', icon: Tv, stores: ['play/tv'], disabled: true },
-  { id: 'wear', label: 'Wear OS', icon: Watch, stores: ['play/wear'], disabled: true },
-  { id: 'chromebook', label: 'Chromebook', icon: Laptop, stores: ['play/chromebook'], disabled: true },
 ];
 
 export { DEVICE_FILTERS };

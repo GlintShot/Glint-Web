@@ -5,7 +5,12 @@ describe('templateDevices', () => {
   it('resolves frame from preview then store default', () => {
     expect(resolveTemplateFrame({ preview: { frame: 'pixel9' } })).toBe('pixel9');
     expect(resolveTemplateFrame({ store: 'ios/iphone' })).toBe('iphone16-pro-max');
-    expect(resolveTemplateFrame({ store: 'play/tv' })).toBe('tv');
+    expect(resolveTemplateFrame({ store: 'ios/ipad' })).toBe('ipad-pro-13');
+  });
+
+  it('falls back to the Play phone frame for a shelved store', () => {
+    expect(resolveTemplateFrame({ store: 'play/tv' })).toBe('pixel9');
+    expect(resolveTemplateFrame({ store: 'play/wear' })).toBe('pixel9');
   });
 
   it('adds a device when the slide has none', () => {
@@ -25,11 +30,11 @@ describe('templateDevices', () => {
           { type: 'screenshot', slot: 2, left: 10, top: 20, width: 100, height: 200 },
         ],
       },
-      'tv',
-      { height: 1080 },
+      'iphone16-pro-max',
+      { height: 2796 },
     );
     const device = next.layers.find((l) => l.type === 'device');
-    expect(device).toMatchObject({ frame: 'tv', slot: 2 });
+    expect(device).toMatchObject({ frame: 'iphone16-pro-max', slot: 2 });
     expect(next.layers.some((l) => l.type === 'screenshot')).toBe(false);
   });
 
