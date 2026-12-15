@@ -217,10 +217,9 @@ export default function PropertiesPanel({
       setDeviceLiveMode(obj, false);
       setDeviceMode('flat');
       if (obj.glintScreenshotUrl) {
+        // Rebuilds the flat frame, keeps the device angle/position and re-selects it.
         await replaceDeviceScreenshot(obj, obj.glintScreenshotUrl);
       }
-      applyDeviceAngle(obj, 0);
-      setDeviceAngleDeg(0);
       canvas.requestRenderAll();
     }
     onDeviceTransform?.();

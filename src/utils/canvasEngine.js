@@ -1003,6 +1003,9 @@ export async function replaceDeviceScreenshot(group, screenshotUrl) {
   const baseScale = group.glintBaseScale
     ?? resolveDeviceScale(frameId, canvas.getWidth?.() || 1080, canvas.getHeight?.() || 1920, coverage);
   const chrome = group.glintChrome || DEFAULT_SCREENSHOT_STYLE;
+  const prevMode = group.glintDeviceMode;
+  const prevOrbit = group.glintOrbit ? { ...group.glintOrbit } : null;
+  const wasActive = canvas.getActiveObject?.() === group;
 
   const next = await addFramedScreenshot(canvas, screenshotUrl, frameId, {
     scale: baseScale,
@@ -1026,6 +1029,7 @@ export async function replaceDeviceScreenshot(group, screenshotUrl) {
     glintSlide: slide,
     glintCoverage: coverage,
     glintScreenshotUrl: screenshotUrl,
+    ...(prevMode === 'live3d' ? { glintDeviceMode: 'live3d', glintOrbit: prevOrbit } : {}),
   });
   placeGroupAtCenter(next, cx, cy);
   next.setCoords?.();
@@ -1035,8 +1039,18 @@ export async function replaceDeviceScreenshot(group, screenshotUrl) {
   canvas.remove(group);
   group.dispose?.();
   moveObjectToIndex(canvas, next, oldIndex);
+  if (wasActive) canvas.setActiveObject?.(next);
+  if (prevMode === 'live3d') {
+    // Screenshot swapped while in Live 3D: keep the 3D shell at the same orbit.
+    try {
+      const { applyLive3DBakeToDevice } = await import('./device3d/bakeDevice3D.js');
+      await applyLive3DBakeToDevice(next);
+    } catch {
+      /* keep the flat render when WebGL bakes fail */
+    }
+  }
   canvas.requestRenderAll();
-  return true;
+  return next;
 }
 
 /**
@@ -1095,6 +1109,10 @@ export async function replaceDeviceFrame(group, nextFrameId, screenshotUrlOverri
     group.glintCoverage || MIN_DEVICE_COVERAGE,
   );
 
+  const prevMode = group.glintDeviceMode;
+  const prevOrbit = group.glintOrbit ? { ...group.glintOrbit } : null;
+  const wasActive = canvas.getActiveObject?.() === group;
+
   const swapIn = (next, scaleX, scaleY) => {
     if (!next) return false;
     const sxOut = Number.isFinite(scaleX) && scaleX > 0 ? scaleX : 1;
@@ -1114,6 +1132,8 @@ export async function replaceDeviceFrame(group, nextFrameId, screenshotUrlOverri
       glintScreenshotUrl: screenshotUrl,
       glintFrameId: nextFrameId,
       glintChrome: chrome,
+      // Keep Live 3D enabled across bezel swaps; Editor re-bakes for the new frame.
+      ...(prevMode === 'live3d' ? { glintDeviceMode: 'live3d', glintOrbit: prevOrbit } : {}),
     });
     // Always re-center from the pre-swap geometric center. Pinning raw left/top
     // drifts when layout pad/aspect changes (status bar, bezel swap, stroke).
@@ -1125,6 +1145,7 @@ export async function replaceDeviceFrame(group, nextFrameId, screenshotUrlOverri
     canvas.remove(group);
     group.dispose?.();
     moveObjectToIndex(canvas, next, oldIndex);
+    if (wasActive) canvas.setActiveObject?.(next);
     canvas.requestRenderAll();
     return true;
   };

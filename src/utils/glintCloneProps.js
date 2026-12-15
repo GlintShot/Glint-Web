@@ -15,6 +15,8 @@ export const GLINT_CLONE_PROPS = [
   'glintTargetH',
   'glintLayoutW',
   'glintLayoutH',
+  'glintFrameBox',
+  'glintBakeBox',
   'glintDeviceMode',
   'glintOrbit',
   'glintBakedUrl',
