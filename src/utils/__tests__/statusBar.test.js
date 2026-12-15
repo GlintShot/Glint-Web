@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   statusBarHeight,
   statusBarChromeChanged,
@@ -8,7 +10,7 @@ import {
   statusBarKindForFrame,
   statusBarHasIsland,
 } from '../statusBar.js';
-import { statusBarHeightForFrame, getStatusBarMeta } from '../frameMeta.js';
+import { statusBarHeightForFrame, getStatusBarMeta, STATUS_BAR_SPECS } from '../frameMeta.js';
 
 describe('statusBar', () => {
   it('maps frames to platform status-bar kinds', () => {
@@ -26,9 +28,26 @@ describe('statusBar', () => {
     expect(getStatusBarMeta('tv')).toBeNull();
   });
 
-  it('enables Dynamic Island only on iPhone 16 frames', () => {
+  it('reports Dynamic Island hardware only on iPhone 16 frames (drawn by frame/3D shell)', () => {
     expect(statusBarHasIsland('iphone16-pro-max')).toBe(true);
     expect(statusBarHasIsland('iphone13-pro')).toBe(false);
+  });
+
+  it('ships vector-only strips for every frame profile and theme', () => {
+    const dir = path.resolve(process.cwd(), 'public/frames/status-bars');
+    const profiles = new Set(Object.values(STATUS_BAR_SPECS).map((spec) => spec.profile));
+    expect(profiles.size).toBe(5);
+    for (const profile of profiles) {
+      for (const theme of ['dark', 'light']) {
+        const file = path.join(dir, `${profile}-${theme}.svg`);
+        expect(fs.existsSync(file), file).toBe(true);
+        const svg = fs.readFileSync(file, 'utf8');
+        // Clock/date text is outlined; runtime never depends on system fonts.
+        expect(svg).not.toContain('<text');
+        // Hardware cutouts come from the frame PNG / Live 3D shell, not the strip.
+        expect(svg).not.toMatch(/sensor|island|notch/i);
+      }
+    }
   });
 
   it('scales height from official SVG viewBox ratios', () => {

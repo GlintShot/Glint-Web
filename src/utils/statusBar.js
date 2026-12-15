@@ -1,6 +1,8 @@
 /**
- * Device-matched status bars - official SVG strips per frame (`public/frames/status-bars/`).
- * Screenshot content cover-fits into `screenContentRect` below the bar.
+ * Device-matched status bars - vector strips per device family (`public/frames/status-bars/`).
+ * Hardware cutouts (Dynamic Island / notch / punch-hole) are drawn by the frame PNG
+ * or the Live 3D shell, not by these strips.
+ * Screenshot content fits into `screenContentRect` below the bar.
  */
 
 import { getStatusBarMeta, statusBarHeightForFrame } from './frameMeta';
@@ -10,7 +12,7 @@ const imageCache = new Map();
 function loadStatusBarImage(profile, theme) {
   const key = `${profile}-${theme}`;
   if (imageCache.has(key)) return imageCache.get(key);
-  const src = `/frames/status-bars/${profile}-${theme}.svg?v=3`;
+  const src = `/frames/status-bars/${profile}-${theme}.svg?v=4`;
   const p = new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';

@@ -601,6 +601,9 @@ export default function PropertiesPanel({
                   />
                 </button>
               </div>
+              <p className="text-[10px] text-glint-text-tertiary">
+                Matched to each frame&apos;s device — Pixel, Galaxy, iPhone or iPad — in Flat and Live 3D.
+              </p>
               {style.statusBarEnabled ? (
                 <div className="flex gap-1.5">
                   {[
