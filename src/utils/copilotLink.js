@@ -26,6 +26,14 @@ export function resolveCopilotBasePort() {
 
 export const COPILOT_PORT = resolveCopilotBasePort();
 
+// Call through the global object: extracting window.setTimeout and calling it as
+// a plain object method (timers.setTimeout) throws "Illegal invocation" in Chrome,
+// which stalled the bridge handshake on every real tab.
+const DEFAULT_TIMERS = {
+  setTimeout: (...args) => globalThis.setTimeout(...args),
+  clearTimeout: (...args) => globalThis.clearTimeout(...args),
+};
+
 /**
  * @param {{
  *   getPresence: () => object,
@@ -50,7 +58,7 @@ export function createCopilotLink({
   connectTimeoutMs = 700,
   welcomeTimeoutMs = 1200,
   reconnectMs = 1500,
-  timers = { setTimeout, clearTimeout },
+  timers = DEFAULT_TIMERS,
 } = {}) {
   let active = false;
   let status = 'offline';

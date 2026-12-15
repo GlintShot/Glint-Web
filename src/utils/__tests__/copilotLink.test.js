@@ -94,6 +94,27 @@ afterEach(() => {
 });
 
 describe('createCopilotLink - handshake', () => {
+  it('binds default timers to the global scope (Chrome Illegal invocation)', () => {
+    const original = globalThis.setTimeout;
+    let calls = 0;
+    let receiverOk = true;
+    globalThis.setTimeout = function patched(...args) {
+      calls += 1;
+      if (this !== globalThis) receiverOk = false;
+      return original.apply(globalThis, args);
+    };
+    try {
+      const link = makeLink({ timers: undefined });
+      link.start();
+      expect(FakeWS.instances.length).toBe(1);
+      expect(calls).toBeGreaterThan(0);
+      expect(receiverOk).toBe(true);
+    } finally {
+      globalThis.setTimeout = original;
+      current?.stop();
+    }
+  });
+
   it('connects to 9233, sends hello and waits for welcome', () => {
     const link = makeLink();
     link.start();
