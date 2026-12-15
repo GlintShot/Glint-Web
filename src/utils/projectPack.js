@@ -59,11 +59,12 @@ function walkFabricObjects(objects, visit) {
 
 function canvasToJson(canvas) {
   if (!canvas) return null;
-  if (typeof canvas.toJSON === 'function') {
-    return canvas.toJSON(GLINT_CLONE_PROPS);
-  }
+  // Fabric 7: Canvas.toJSON() takes no arguments and drops custom props; toObject(props) keeps them.
   if (typeof canvas.toObject === 'function') {
     return canvas.toObject(GLINT_CLONE_PROPS);
+  }
+  if (typeof canvas.toJSON === 'function') {
+    return canvas.toJSON();
   }
   return null;
 }
@@ -128,6 +129,10 @@ export async function buildGlintBlob({
         const src = obj.src || obj.glintScreenshotUrl;
         if (!src || typeof src !== 'string') return;
         if (src.startsWith('assets/')) return;
+        // Device groups carry the raw shot in glintScreenshotUrl; it already lives at
+        // assets/screenshots/frame-N.png and is rewritten below - don't embed it twice.
+        const isDeviceGroup = obj.glintRole === 'framed-screenshot' || obj.glintRole === 'screenshot';
+        if (isDeviceGroup && !obj.src && shotB64) return;
         const b64 = await urlToPngBase64(src);
         if (!b64) return;
         const name = `img-${imgIdx++}.png`;

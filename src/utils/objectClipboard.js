@@ -15,7 +15,10 @@ function selectedTransferable(canvas) {
 }
 
 function serializeObjects(objects) {
-  return objects.map((obj) => obj.toJSON(GLINT_CLONE_PROPS));
+  // Fabric 7: object.toJSON() takes no arguments and drops custom props; toObject(props) keeps them.
+  return objects.map((obj) => (
+    typeof obj.toObject === 'function' ? obj.toObject(GLINT_CLONE_PROPS) : obj.toJSON()
+  ));
 }
 
 /** @returns {{ ok: boolean, count?: number, error?: string }} */
@@ -66,7 +69,9 @@ export async function pasteClipboardToCanvas(canvas) {
       evented: true,
     });
     canvas.add(clone);
-    clone.bringToFront?.();
+    // Fabric 7 moved stacking onto the canvas (Collection); FabricObject has no bringToFront.
+    if (typeof canvas.bringObjectToFront === 'function') canvas.bringObjectToFront(clone);
+    else clone.bringToFront?.();
     added.push(clone);
   }
 

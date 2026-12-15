@@ -1,5 +1,7 @@
+import { Rect } from 'fabric';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import {
+  copyObjectToFrame,
   isCrossFrameTransferable,
   moveSelectionToFrame,
   copySelectionToFrame,
@@ -69,6 +71,34 @@ describe('cross-frame transfer guards', () => {
     const device = { glintRole: 'screenshot', left: 0, top: 0, toJSON: () => ({}) };
     const results = await copySelectionToFrame({}, {}, [device]);
     expect(results).toEqual([]);
+  });
+
+  it('copyObjectToFrame keeps glint metadata on real Fabric objects', async () => {
+    const rect = new Rect({
+      left: 10,
+      top: 20,
+      width: 10,
+      height: 10,
+      fill: '#fff',
+      glintRole: 'text',
+      glintI18n: { 'de-DE': 'Hallo' },
+    });
+    const added = [];
+    const bringObjectToFront = vi.fn();
+    const target = {
+      add: (obj) => added.push(obj),
+      bringObjectToFront,
+      setActiveObject: () => {},
+      requestRenderAll: () => {},
+    };
+
+    const clone = await copyObjectToFrame({}, target, rect);
+
+    expect(clone).toBeTruthy();
+    expect(added).toHaveLength(1);
+    expect(clone.glintRole).toBe('text');
+    expect(clone.glintI18n).toEqual({ 'de-DE': 'Hallo' });
+    expect(bringObjectToFront).toHaveBeenCalledWith(clone);
   });
 });
 

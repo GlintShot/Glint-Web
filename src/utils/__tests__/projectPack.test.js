@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { Canvas, Group, Rect } from 'fabric';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   GLINT_EXT,
@@ -133,6 +134,53 @@ describe('projectPack round-trip', () => {
     expect(parsed.session.store).toBe('play/phone');
     expect(parsed.session.screens).toHaveLength(1);
     expect(parsed.editor.background).toEqual({ type: 'solid', value: '#0B0D10' });
+  });
+
+  it('keeps glint metadata in saved Fabric JSON on Fabric 7', async () => {
+    globalThis.URL.createObjectURL = (blob) => `blob:mock-${blob?.size ?? 0}`;
+    globalThis.URL.revokeObjectURL = vi.fn();
+
+    const canvas = new Canvas(document.createElement('canvas'), { width: 100, height: 100 });
+    let blob;
+    try {
+      const group = new Group([new Rect({ width: 10, height: 10, fill: '#fff' })], {
+        left: 0,
+        top: 0,
+        glintRole: 'framed-screenshot',
+        glintFrameId: 'pixel9',
+        glintScreenshotUrl: TINY_PNG,
+        glintLayoutW: 400,
+        glintLayoutH: 800,
+      });
+      canvas.add(group);
+      blob = await buildGlintBlob({
+        frames: [{ id: 'frame-0', screenshotUrl: TINY_PNG, design: { layers: [] } }],
+        liveCanvases: [canvas],
+      });
+    } finally {
+      canvas.dispose();
+    }
+
+    const buffer = await blobToArrayBuffer(blob);
+    const zip = await JSZip.loadAsync(buffer.slice(6));
+    const project = JSON.parse(await zip.file('project.json').async('string'));
+    const savedGroup = project.frames[0].fabric.objects[0];
+    expect(savedGroup.glintRole).toBe('framed-screenshot');
+    expect(savedGroup.glintFrameId).toBe('pixel9');
+    expect(savedGroup.glintLayoutW).toBe(400);
+    expect(savedGroup.glintScreenshotUrl).toBe('assets/screenshots/frame-0.png');
+
+    const canvasJson = JSON.parse(await zip.file('canvas/frame-0.json').async('string'));
+    expect(canvasJson.objects[0].glintRole).toBe('framed-screenshot');
+    // Raw shot is embedded once (screenshots/), not duplicated as a fabric bitmap.
+    expect(zip.file('assets/screenshots/frame-0.png')).toBeTruthy();
+    expect(zip.file('assets/fabric/frame-0/img-0.png')).toBeFalsy();
+
+    const parsed = await parseGlint(blob);
+    const restored = parsed.frames[0].fabricJson.objects[0];
+    expect(restored.glintRole).toBe('framed-screenshot');
+    expect(restored.glintFrameId).toBe('pixel9');
+    expect(restored.glintScreenshotUrl).toMatch(/^blob:/);
   });
 
   it('rejects raw ZIPs without GLINT header', async () => {

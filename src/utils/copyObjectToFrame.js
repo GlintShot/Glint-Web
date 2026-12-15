@@ -1,4 +1,5 @@
 import { util } from 'fabric';
+import { GLINT_CLONE_PROPS } from './glintCloneProps.js';
 import { isProtectedLayer } from './layerGuards.js';
 
 /** Objects that may leave their artboard (not device / screenshot shells). */
@@ -13,7 +14,10 @@ export function isCrossFrameTransferable(obj) {
 export async function copyObjectToFrame(sourceCanvas, targetCanvas, object, offset = { x: 0, y: 0 }) {
   if (!sourceCanvas || !targetCanvas || !object) return null;
 
-  const json = object.toJSON(['glintRole', 'glintGraphic', 'glintFills', 'glintSlot', 'glintShape']);
+  // Fabric 7: object.toJSON() takes no arguments and drops custom props; toObject(props) keeps them.
+  const json = typeof object.toObject === 'function'
+    ? object.toObject(GLINT_CLONE_PROPS)
+    : object.toJSON();
   const cloned = await util.enlivenObjects([json]);
 
   if (!cloned?.length) return null;
@@ -31,7 +35,9 @@ export async function copyObjectToFrame(sourceCanvas, targetCanvas, object, offs
   });
 
   targetCanvas.add(clone);
-  clone.bringToFront();
+  // Fabric 7 moved stacking onto the canvas (Collection); FabricObject has no bringToFront.
+  if (typeof targetCanvas.bringObjectToFront === 'function') targetCanvas.bringObjectToFront(clone);
+  else clone.bringToFront?.();
   targetCanvas.setActiveObject(clone);
   targetCanvas.requestRenderAll();
   return clone;

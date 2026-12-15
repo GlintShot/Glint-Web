@@ -9,11 +9,12 @@ const MAX_HISTORY = 40;
 export function exportCanvasJson(canvas) {
   if (!canvas) return null;
   try {
-    if (typeof canvas.toJSON === 'function') {
-      return canvas.toJSON(GLINT_CLONE_PROPS);
-    }
+    // Fabric 7: Canvas.toJSON() takes no arguments and drops custom props; toObject(props) keeps them.
     if (typeof canvas.toObject === 'function') {
       return canvas.toObject(GLINT_CLONE_PROPS);
+    }
+    if (typeof canvas.toJSON === 'function') {
+      return canvas.toJSON();
     }
   } catch {
     return null;
