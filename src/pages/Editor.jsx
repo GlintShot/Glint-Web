@@ -901,18 +901,19 @@ export default function Editor() {
       const gen = ++styleApplyGenRef.current;
 
       const apply = async () => {
-        if (gen !== styleApplyGenRef.current) return;
+        const isStale = () => gen !== styleApplyGenRef.current;
+        if (isStale()) return;
         const board = framesRef.current;
         for (const frame of board) {
-          if (gen !== styleApplyGenRef.current) return;
+          if (isStale()) return;
           const canvas = canvasMapRef.current[frame.id];
           if (!canvas) continue;
           const targets = canvas
             .getObjects()
             .filter((o) => o.glintRole === 'framed-screenshot' || o.glintRole === 'screenshot');
           for (const obj of [...targets]) {
-            if (gen !== styleApplyGenRef.current) return;
-            await restyleScreenshot(obj, next);
+            if (isStale()) return;
+            await restyleScreenshot(obj, next, { isStale });
           }
         }
       };
@@ -969,13 +970,8 @@ export default function Editor() {
             await replaceDeviceFrame(device, frameId, url, screenshotStyleRef.current);
           }
         }
-        // Re-bake Live 3D shells for the new frameId (same toggle, new proportions).
-        const { applyLive3DBakeToDevice } = await import('../utils/device3d/bakeDevice3D.js');
-        for (const device of canvas.getObjects().filter((o) => o.glintRole === 'framed-screenshot')) {
-          if (device.glintDeviceMode === 'live3d') {
-            await applyLive3DBakeToDevice(device);
-          }
-        }
+        // Live 3D devices are re-baked inside replaceDeviceFrame after the new
+        // bezel/screen bitmap is in place.
         for (const shot of [...bare]) {
           if (!shot.glintScreenshotUrl && shotUrl) {
             shot.set({ glintScreenshotUrl: shotUrl });

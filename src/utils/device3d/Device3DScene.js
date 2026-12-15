@@ -678,6 +678,8 @@ export class Device3DScene {
     this._img = null;
     this._uvRect = [0, 0, 1, 1];
     this._letterbox = 0;
+    /** True when the texture is already the full baked screen (status bar + fit). */
+    this.bakedScreen = false;
     this._prog = makeProgram(this.gl);
     this._loc = {
       aPos: this.gl.getAttribLocation(this._prog, 'aPos'),
@@ -715,7 +717,8 @@ export class Device3DScene {
   }
 
   async setScreenshot(url, opts = {}) {
-    if (opts.fitMode) this.fitMode = opts.fitMode;
+    if (opts.bakedScreen !== undefined) this.bakedScreen = !!opts.bakedScreen;
+    if (!this.bakedScreen && opts.fitMode) this.fitMode = opts.fitMode;
     if (!url) {
       this._clearTex();
       return;
@@ -736,6 +739,11 @@ export class Device3DScene {
 
   /** Match the flat compositor's fit mode (contain = white pad, cover = crop). */
   _computeUvRect() {
+    if (this.bakedScreen) {
+      this._uvRect = [0, 0, 1, 1];
+      this._letterbox = 0;
+      return;
+    }
     const s = this.layout?.screen || { w: 1, h: 1 };
     const scrAspect = s.w / Math.max(0.0001, s.h);
     const iw = this._img?.naturalWidth || this._img?.width || 0;

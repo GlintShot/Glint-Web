@@ -9,13 +9,10 @@ import {
 import { GLINT_CLONE_PROPS } from './glintCloneProps';
 import { isProtectedLayer } from './layerGuards';
 import {
-  paintStatusBar,
   statusBarChromeChanged,
   screenshotFitChanged,
-  screenContentRect,
-  coverFitRect,
-  containFitRect,
 } from './statusBar';
+import { buildScreenCanvas } from './screenBitmap';
 
 export { GLINT_CLONE_PROPS } from './glintCloneProps';
 export { isProtectedLayer } from './layerGuards';
@@ -340,85 +337,10 @@ function applyOuterBorderStroke(group, chrome = {}) {
   return true;
 }
 
-/**
- * Cover-fit a screenshot into an exact screen-sized bitmap (white fill + clipped image).
- * Disabled status bar → shot fills the full hole. Enabled → opaque status strip on top,
- * shot cover-fills only the remaining content rect. Status bar chrome matches the device family.
- * chrome.fitMode: 'contain' (default, full shot inside hole) | 'cover' (crops to fill) | 'custom'
- * chrome.fitOffsetX/Y: offset for 'custom' mode (-1 to 1, 0 = centered)
- */
+/** Wrap the shared screen bitmap canvas for Fabric (flat frames share it with Live 3D). */
 async function buildScreenBitmap(screenshotUrl, screenW, screenH, rx, chrome = {}, frameId = null) {
-  const w = Math.max(1, Math.round(screenW));
-  const h = Math.max(1, Math.round(screenH));
-  const r = Math.max(0, Math.min(rx || 0, w / 2, h / 2));
-  const content = screenContentRect(w, h, chrome, frameId);
-  const fitMode = chrome.fitMode || 'contain';
-
-  const src = await FabricImage.fromURL(screenshotUrl, { crossOrigin: 'anonymous' });
-  const el = src.getElement?.() || src._element;
-  const iw = Math.max(1, el?.naturalWidth || el?.width || src.width || 1);
-  const ih = Math.max(1, el?.naturalHeight || el?.height || src.height || 1);
-
-  let fit;
-  if (fitMode === 'contain') {
-    fit = containFitRect(iw, ih, content.w, content.h, content.x, content.y);
-  } else if (fitMode === 'custom') {
-    const cover = Math.max(content.w / iw, content.h / ih);
-    const dw = iw * cover;
-    const dh = ih * cover;
-    const offX = (chrome.fitOffsetX ?? 0) * (dw - content.w) * 0.5;
-    const offY = (chrome.fitOffsetY ?? 0) * (dh - content.h) * 0.5;
-    fit = {
-      dx: content.x + (content.w - dw) / 2 + offX,
-      dy: content.y + (content.h - dh) / 2 + offY,
-      dw,
-      dh,
-    };
-  } else {
-    fit = coverFitRect(iw, ih, content.w, content.h, content.x, content.y);
-  }
-
-  const off = document.createElement('canvas');
-  off.width = w;
-  off.height = h;
-  const ctx = off.getContext('2d');
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-
-  // Default device fill - white everywhere the shot doesn't cover.
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, w, h);
-
-  ctx.save();
-  pathRoundRect(ctx, 0, 0, w, h, r);
-  ctx.clip();
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, w, h);
-  // Clip to content rect so cover-crop never paints into the status-bar band.
-  ctx.beginPath();
-  ctx.rect(content.x, content.y, content.w, content.h);
-  ctx.clip();
-  if (el) ctx.drawImage(el, fit.dx, fit.dy, fit.dw, fit.dh);
-  ctx.restore();
-
-  if (chrome.statusBarEnabled) {
-    ctx.save();
-    pathRoundRect(ctx, 0, 0, w, h, r);
-    ctx.clip();
-    await paintStatusBar(ctx, w, chrome.statusBarTheme || 'dark', frameId, h);
-    ctx.restore();
-  }
-
-  // Soft outer mask so corners stay transparent outside the round rect (for bare frames).
-  if (r > 0) {
-    ctx.globalCompositeOperation = 'destination-in';
-    pathRoundRect(ctx, 0, 0, w, h, r);
-    ctx.fillStyle = '#000';
-    ctx.fill();
-    ctx.globalCompositeOperation = 'source-over';
-  }
-
-  const fitted = new FabricImage(off, {
+  const off = await buildScreenCanvas(screenshotUrl, screenW, screenH, rx, chrome, frameId);
+  return new FabricImage(off, {
     left: 0,
     top: 0,
     originX: 'left',
@@ -428,8 +350,6 @@ async function buildScreenBitmap(screenshotUrl, screenW, screenH, rx, chrome = {
     selectable: false,
     evented: false,
   });
-  src.dispose?.();
-  return fitted;
 }
 
 /** Default phone aspect for bare (no-bezel) screenshot frames. */
@@ -492,6 +412,7 @@ export async function addStyledScreenshot(canvas, screenshotUrl, opts = {}) {
     objectCaching: false,
     layoutManager: new LayoutManager(new FixedLayout()),
     glintRole: 'screenshot',
+    glintFrameId: opts.frameId || null,
     glintScreenshotUrl: screenshotUrl,
     glintChrome: style,
     glintTargetW: targetW,
@@ -539,6 +460,7 @@ export async function stripDeviceFrame(group, style = {}) {
 
   const next = await addStyledScreenshot(canvas, screenshotUrl, {
     ...chrome,
+    frameId,
     targetW,
     targetH,
     aspect: targetW / targetH,
@@ -587,6 +509,8 @@ function applyBareBorderStroke(group, chrome) {
  */
 export async function restyleScreenshot(group, style = {}, opts = {}) {
   if (!group) return false;
+  const isStale = opts.isStale;
+  if (isStale?.()) return false;
 
   if (group.glintRole === 'framed-screenshot') {
     const prev = group.glintChrome || {};
@@ -604,9 +528,11 @@ export async function restyleScreenshot(group, style = {}, opts = {}) {
       group.glintFrameId,
       opts.screenshotUrl || group.glintScreenshotUrl,
       chrome,
+      { isStale },
     );
   }
   if (group.glintRole !== 'screenshot') return false;
+  if (isStale?.()) return false;
 
   const prev = group.glintChrome || {};
   const chrome = { ...DEFAULT_SCREENSHOT_STYLE, ...prev, ...style };
@@ -646,6 +572,7 @@ export async function restyleScreenshot(group, style = {}, opts = {}) {
 
   const next = await addStyledScreenshot(canvas, screenshotUrl, {
     ...chrome,
+    frameId: group.glintFrameId || null,
     targetW: contentW,
     targetH: contentH,
     aspect: contentW / Math.max(1, contentH),
@@ -654,6 +581,12 @@ export async function restyleScreenshot(group, style = {}, opts = {}) {
     selectable,
   });
   if (!next) return false;
+  if (isStale?.()) {
+    // A newer style pass started while this bitmap was baking - never swap in stale pixels.
+    canvas.remove(next);
+    next.dispose?.();
+    return false;
+  }
 
   next.set({
     angle,
@@ -1057,8 +990,10 @@ export async function replaceDeviceScreenshot(group, screenshotUrl) {
  * Swap the device bezel while keeping the screenshot (cover-filled into the new hole).
  * Also accepts a bare `screenshot` group and wraps it in a bezel.
  */
-export async function replaceDeviceFrame(group, nextFrameId, screenshotUrlOverride, styleOverride) {
+export async function replaceDeviceFrame(group, nextFrameId, screenshotUrlOverride, styleOverride, opts = {}) {
   if (!group || !nextFrameId) return false;
+  const isStale = opts.isStale;
+  if (isStale?.()) return false;
   const role = group.glintRole;
   if (role !== 'framed-screenshot' && role !== 'screenshot') return false;
 
@@ -1163,12 +1098,30 @@ export async function replaceDeviceFrame(group, nextFrameId, screenshotUrlOverri
     deferShadow: true,
   });
   if (!next) return false;
+  if (isStale?.()) {
+    // A newer style pass started while this rebuild was baking - drop it so the
+    // board doesn't end up with two devices / stale status bar pixels.
+    canvas.remove(next);
+    next.dispose?.();
+    return false;
+  }
 
   const layoutW = next.glintLayoutW || next.width || 1;
   const layoutH = next.glintLayoutH || next.height || 1;
   const fit = Math.min(prevW / Math.max(1, layoutW), prevH / Math.max(1, layoutH));
   const scaleOut = Number.isFinite(fit) && fit > 0 ? fit : Math.max(sx, sy) || 1;
-  return swapIn(next, scaleOut, scaleOut);
+  const ok = swapIn(next, scaleOut, scaleOut);
+  if (ok && prevMode === 'live3d' && !isStale?.()) {
+    // Chrome (status bar, theme, fit, radius) changed while in Live 3D: re-bake the
+    // shell from the new screen bitmap so 3D keeps showing 3D, not the flat frame.
+    try {
+      const { applyLive3DBakeToDevice } = await import('./device3d/bakeDevice3D.js');
+      await applyLive3DBakeToDevice(next);
+    } catch {
+      /* keep the flat render when WebGL bakes fail */
+    }
+  }
+  return ok;
 }
 
 /**
@@ -1328,6 +1281,7 @@ export async function renderScratchFrame({
   screenshotUrl,
   background,
   frameId,
+  statusFrameId = null,
   screenshotStyle,
   text,
   width = 1080,
@@ -1341,10 +1295,17 @@ export async function renderScratchFrame({
 
     if (screenshotUrl && frameId) {
       const { scale, left, top } = computeCenteredFramePlacement(frameId, width, height);
-      await addFramedScreenshot(canvas, screenshotUrl, frameId, { scale, left, top, selectable: false });
+      await addFramedScreenshot(canvas, screenshotUrl, frameId, {
+        scale,
+        left,
+        top,
+        selectable: false,
+        chrome: screenshotStyle || {},
+      });
     } else if (screenshotUrl) {
       await addStyledScreenshot(canvas, screenshotUrl, {
         ...screenshotStyle,
+        frameId: statusFrameId,
         left: (width - width * (screenshotStyle?.scale ?? 0.58)) / 2,
         top: height * 0.18,
         selectable: false,

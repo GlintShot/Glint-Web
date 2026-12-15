@@ -1,12 +1,13 @@
 import { Device3DScene, phoneLayoutForFrame, webglAvailable, glbUrlForFrame, BAKE_MARGIN } from './Device3DScene.js';
 import { getOrbitPreset } from './orbitPresets.js';
-import { getFrameMeta } from '../frameMeta.js';
+import { DEFAULT_SCREENSHOT_STYLE, getFrameMeta } from '../frameMeta.js';
+import { buildScreenCanvas } from '../screenBitmap.js';
 
 /**
  * Bake a Live 3D device view to a PNG data URL for Fabric export / swap-in.
  * The canvas frames the device silhouette tightly (body box + BAKE_MARGIN);
  * applyLive3DBakeToDevice maps that box over the flat bezel's body box.
- * @param {{ screenshotUrl: string, frameId?: string, yaw?: number, pitch?: number, roll?: number, presetId?: string, width?: number, height?: number, fitMode?: string }} opts
+ * @param {{ screenshotUrl: string, frameId?: string, yaw?: number, pitch?: number, roll?: number, presetId?: string, width?: number, height?: number, fitMode?: string, bakedScreen?: boolean }} opts
  * @returns {Promise<string|null>}
  */
 export async function bakeDevice3D(opts = {}) {
@@ -31,7 +32,12 @@ export async function bakeDevice3D(opts = {}) {
     void glbUrlForFrame(frameId);
     scene = new Device3DScene(canvas, { frameId, fitMode: opts.fitMode || 'contain' });
     scene.setOrbit({ yaw, pitch, roll });
-    if (opts.screenshotUrl) await scene.setScreenshot(opts.screenshotUrl, { fitMode: opts.fitMode || 'contain' });
+    if (opts.screenshotUrl) {
+      await scene.setScreenshot(opts.screenshotUrl, {
+        fitMode: opts.fitMode || 'contain',
+        bakedScreen: !!opts.bakedScreen,
+      });
+    }
     return scene.toDataURL('image/png');
   } catch (err) {
     console.warn('Glint: bakeDevice3D failed', err);
@@ -233,15 +239,39 @@ export async function applyLive3DBakeToDevice(device) {
   const layoutH = device.glintLayoutH || device.height || 800;
   const bakeH = Math.min(2600, Math.max(1400, Math.round(layoutH * 2.2)));
   const bakeW = Math.round(bakeH * (layout.W / layout.H));
+  const chrome = { ...DEFAULT_SCREENSHOT_STYLE, ...(device.glintChrome || {}) };
+  const shot = device.glintScreenshotUrl;
+
+  // Bake the same screen bitmap as flat frames (device status bar, fit mode,
+  // custom offsets, white pad) and hand it to the 3D scene as its screen texture.
+  // Flat frame PNGs / 3D shells draw the hardware cutout on top, so the strip
+  // itself carries no island/notch. Corners are masked by the 3D shader (rx=0).
+  let screenUrl = shot;
+  let bakedScreen = false;
+  if (shot) {
+    try {
+      const screenW = meta.width - meta.left - meta.right;
+      const screenH = meta.height - meta.top - meta.bottom;
+      const texH = Math.min(2200, screenH);
+      const texW = Math.max(1, Math.round(texH * (screenW / Math.max(1, screenH))));
+      const canvas = await buildScreenCanvas(shot, texW, texH, 0, chrome, frameId);
+      screenUrl = canvas.toDataURL('image/png');
+      bakedScreen = true;
+    } catch (err) {
+      console.warn('Glint: 3D screen bake failed, using raw screenshot', err);
+    }
+  }
+
   const url = await bakeDevice3D({
-    screenshotUrl: device.glintScreenshotUrl,
+    screenshotUrl: screenUrl,
     frameId,
     yaw: orbit.yaw,
     pitch: orbit.pitch,
     roll: orbit.roll,
     width: bakeW,
     height: bakeH,
-    fitMode: device.glintChrome?.fitMode || 'contain',
+    fitMode: 'contain',
+    bakedScreen,
   });
   if (!url) return false;
   try {

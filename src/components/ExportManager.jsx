@@ -7,6 +7,7 @@ import {
   zipFileName,
   buildExportFilenames,
 } from '../utils/exportHelper';
+import { getStoreTarget } from '../utils/storeCatalog';
 
 /** Scratch-mode export when no template is loaded. */
 export default function ExportManager({
@@ -21,6 +22,8 @@ export default function ExportManager({
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState('');
   const preset = EXPORT_PRESETS[exportPreset] ?? EXPORT_PRESETS['play/phone'];
+  // Bare scratch shots still use their store's device status bar (Pixel / iPhone / iPad).
+  const statusFrameId = frame || getStoreTarget(exportPreset).defaultFrame;
 
   const handleExportSingle = async () => {
     if (!canvas) return;
@@ -40,6 +43,7 @@ export default function ExportManager({
           screenshotUrl: screenshots[i],
           background,
           frameId: frame,
+          statusFrameId,
           screenshotStyle,
           text: textOverlay?.text,
           width: preset.width,
