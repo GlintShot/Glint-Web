@@ -4,6 +4,7 @@
  */
 import {
   getDeviceDisplaySize,
+  getGroupGeoCenter,
   replaceDeviceScreenshot,
   setDeviceAngle,
   setDeviceUniformScale,
@@ -69,10 +70,9 @@ export function getEditorState(ctx) {
           fontSize: t.fontSize || null,
           i18n: t.glintI18n || null,
         }));
-      const lw = device?.glintLayoutW || device?.width || 0;
-      const lh = device?.glintLayoutH || device?.height || 0;
-      const sx = Math.abs(device?.scaleX || 1);
-      const sy = Math.abs(device?.scaleY || 1);
+      // Rotation-aware center: angled devices (most gallery packs) would report the
+      // unrotated box center here, which drifts from where the device actually sits.
+      const geo = device ? getGroupGeoCenter(device) : null;
       return {
         id: f.id,
         index,
@@ -89,8 +89,8 @@ export function getEditorState(ctx) {
             height: size?.height ?? 0,
             left: Math.round(device.left || 0),
             top: Math.round(device.top || 0),
-            centerX: Math.round((device.left || 0) + (lw * sx) / 2),
-            centerY: Math.round((device.top || 0) + (lh * sy) / 2),
+            centerX: Math.round(geo?.x ?? 0),
+            centerY: Math.round(geo?.y ?? 0),
             selected: deviceSelected && index === activeIndex,
           }
           : null,
@@ -266,6 +266,8 @@ export function remapColors(ctx, pairsOrFrom, toMaybe) {
   let pairs = [];
   if (Array.isArray(pairsOrFrom)) {
     pairs = pairsOrFrom;
+  } else if (pairsOrFrom && typeof pairsOrFrom === 'object') {
+    pairs = [pairsOrFrom];
   } else if (pairsOrFrom && toMaybe) {
     pairs = [[pairsOrFrom, toMaybe]];
   }
@@ -367,11 +369,18 @@ export function addText(ctx, text, frameIndex, opts = {}) {
   if (opts.originX != null) style.originX = opts.originX;
   if (opts.originY != null) style.originY = opts.originY;
   const obj = addTextOverlay(canvas, text || 'Your headline', style);
-  // Force horizontal center when caller did not pin left (undefined used to clobber default).
-  if (opts.left == null && obj) {
-    obj.set({ left: canvas.getWidth() / 2, originX: 'center', textAlign: 'center' });
-    obj.setCoords?.();
-    canvas.requestRenderAll?.();
+  // Default to horizontal center when caller did not pin left, but keep any explicit
+  // originX / textAlign instead of clobbering them.
+  if (obj) {
+    const pin = {};
+    if (opts.left == null) pin.left = canvas.getWidth() / 2;
+    if (opts.originX == null) pin.originX = 'center';
+    if (opts.textAlign == null) pin.textAlign = 'center';
+    if (Object.keys(pin).length) {
+      obj.set(pin);
+      obj.setCoords?.();
+      canvas.requestRenderAll?.();
+    }
   }
   return { ok: !!obj, frameIndex: index, text: obj?.text || text };
 }
@@ -464,6 +473,24 @@ export async function startBlank(ctx, args = {}) {
   return { ok: true, count, store: store ?? null };
 }
 
+/** Screenshot chrome keys accepted by setScreenshotStyle (top-level args or args.patch). */
+export const SCREENSHOT_STYLE_KEYS = [
+  'statusBarEnabled',
+  'statusBarTheme',
+  'fitMode',
+  'cornerRadius',
+  'shadowEnabled',
+  'shadowBlur',
+  'shadowOffsetX',
+  'shadowOffsetY',
+  'shadowOpacity',
+  'shadowColor',
+  'strokeWidth',
+  'strokeColor',
+  'fitOffsetX',
+  'fitOffsetY',
+];
+
 export const CANVAS_AGENT_OPS = [
   'getEditorState',
   'selectFrame',
@@ -533,22 +560,7 @@ export async function runCanvasOp(ctx, op, args = {}) {
     }
     case 'setScreenshotStyle': {
       const patch = { ...(args.patch || {}) };
-      for (const key of [
-        'statusBarEnabled',
-        'statusBarTheme',
-        'fitMode',
-        'cornerRadius',
-        'shadowEnabled',
-        'shadowBlur',
-        'shadowOffsetX',
-        'shadowOffsetY',
-        'shadowOpacity',
-        'shadowColor',
-        'strokeWidth',
-        'strokeColor',
-        'fitOffsetX',
-        'fitOffsetY',
-      ]) {
+      for (const key of SCREENSHOT_STYLE_KEYS) {
         if (args[key] !== undefined) patch[key] = args[key];
       }
       if (!Object.keys(patch).length) return { ok: false, error: 'no_style_patch' };

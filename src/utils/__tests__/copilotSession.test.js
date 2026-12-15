@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CANVAS_AGENT_OPS } from '../canvasAgent.js';
 import { REGISTRY_KEY, findBoard } from '../copilotRegistry.js';
-import { createCopilotSession } from '../copilotSession.js';
+import { createCopilotSession, installCopilotBridge } from '../copilotSession.js';
 
 let session = null;
 
@@ -182,6 +182,28 @@ describe('createCopilotSession - generation lock', () => {
 
     expect(api.status).toBeTruthy();
     expect(api.status.phase).toBe('generation');
+  });
+});
+
+describe('createCopilotSession - heartbeat', () => {
+  it('re-arms the registry heartbeat after hibernate + remount', () => {
+    vi.useFakeTimers();
+    const api = makeSession();
+    let uninstall = () => {};
+    try {
+      const { pairCode } = api.enable();
+      // Effect cleanup (HMR / StrictMode) hibernates without closing the session.
+      api.hibernate();
+      const before = findBoard(localStorage, pairCode).updatedAt;
+      uninstall = installCopilotBridge(api);
+      vi.advanceTimersByTime(8000);
+      const after = findBoard(localStorage, pairCode).updatedAt;
+      expect(after).toBeGreaterThan(before);
+    } finally {
+      uninstall();
+      api.disable();
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -877,7 +877,7 @@ function groupLayoutSize(group) {
  * Geometric center from left/top/size + angle - ignores shadow blur that can skew getCenterPoint.
  * Devices use origin left/top, so the visual center rotates around that corner with `angle`.
  */
-function getGroupGeoCenter(group) {
+export function getGroupGeoCenter(group) {
   const { w, h, sx, sy } = groupLayoutSize(group);
   const left = group.left || 0;
   const top = group.top || 0;

@@ -2,7 +2,7 @@
  * Copilot session - generation lock, pause/takeover, telepresence events.
  * Agents attach to a board by short pairCode (not by opening a new tab).
  */
-import { CANVAS_AGENT_OPS, runCanvasOp } from './canvasAgent.js';
+import { CANVAS_AGENT_OPS, SCREENSHOT_STYLE_KEYS, runCanvasOp } from './canvasAgent.js';
 import {
   applyTitlePair,
   findBoard,
@@ -18,6 +18,17 @@ const PERSIST_KEY = 'glint.copilot.tab.v1';
 /** Default telepresence pace - snappy, still readable. */
 const DEFAULT_PACE_MS = 90;
 const DEFAULT_BOARD_PACE_MS = 100;
+/** The only screenshot-style keys that map to real sidebar controls. */
+const STATUS_BAR_STYLE_KEYS = new Set(['statusBarEnabled', 'statusBarTheme']);
+
+/** Same key extraction as canvasAgent's setScreenshotStyle op. */
+function screenshotStylePatch(args = {}) {
+  const patch = { ...(args.patch || {}) };
+  for (const key of SCREENSHOT_STYLE_KEYS) {
+    if (args[key] !== undefined) patch[key] = args[key];
+  }
+  return patch;
+}
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -258,6 +269,13 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
       persist();
     },
 
+    /** Re-arm heartbeat + registry entry after HMR / StrictMode remount. */
+    wake() {
+      if (!enabled || !pairCode) return;
+      publishRegistry(true);
+      startHeartbeat();
+    },
+
     pause() {
       paused = true;
       persist();
@@ -353,8 +371,16 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
         });
       }
       if (op === 'setScreenshotStyle' && present && args.frameIndex == null) {
-        const theme = args.statusBarTheme || args.patch?.statusBarTheme;
-        const enabled = args.statusBarEnabled ?? args.patch?.statusBarEnabled;
+        const patch = screenshotStylePatch(args);
+        const styleKeys = Object.keys(patch);
+        // Only the status-bar toggle/theme have real sidebar controls. Any other chrome
+        // key (fitMode, cornerRadius, shadow, stroke, offsets) must go through the editor
+        // ctx - a cursor walk with no matching control would silently no-op.
+        if (!styleKeys.length || styleKeys.some((key) => !STATUS_BAR_STYLE_KEYS.has(key))) {
+          return runPresentedOp(ctx, op, args, { present, paceMs });
+        }
+        const theme = patch.statusBarTheme;
+        const enabled = patch.statusBarEnabled;
         const uiSteps = [];
         if (enabled === true) {
           uiSteps.push({
@@ -855,6 +881,10 @@ export function installCopilotBridge(session) {
   };
 
   window.__GLINT_COPILOT__ = bridge;
+
+  // Effect cleanup (HMR / StrictMode) hibernates without clearing the pair code;
+  // re-arm the heartbeat so the board stays discoverable.
+  session.wake?.();
 
   const onFocus = () => session.setFocused?.(true);
   const onBlur = () => session.setFocused?.(false);

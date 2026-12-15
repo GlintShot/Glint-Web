@@ -77,6 +77,14 @@ describe('canvasAgent', () => {
     expect(d1.left).not.toBe(beforeLeft);
   });
 
+  it('reports the rotation-aware center for angled devices', () => {
+    const ctx = makeCtx([makeDevice({ angle: 90 })]);
+    const state = getEditorState(ctx);
+    // 400x800 layout at (100, 200), rotated 90° about its geometric center.
+    expect(state.frames[0].device.centerX).toBe(-300);
+    expect(state.frames[0].device.centerY).toBe(400);
+  });
+
   it('matches device transform from source to other frames', () => {
     const src = makeDevice({ scale: 0.9, angle: -6 });
     const a = makeDevice({ scale: 1, angle: 0 });
@@ -107,6 +115,16 @@ describe('canvasAgent', () => {
       ['#611AB4', '#E85D04'],
       ['#8030DD', '#F48C06'],
     ]);
+  });
+
+  it('remapColors accepts a single {from,to} pair object', async () => {
+    const remapPaletteColors = vi.fn();
+    const ctx = { ...makeCtx([makeDevice()]), remapPaletteColors };
+    const res = await runCanvasOp(ctx, 'remapColors', {
+      pairs: { from: '#611AB4', to: '#E85D04' },
+    });
+    expect(res.ok).toBe(true);
+    expect(remapPaletteColors).toHaveBeenCalledWith([['#611AB4', '#E85D04']]);
   });
 });
 
@@ -152,5 +170,73 @@ describe('copilotSession', () => {
       { present: false, expectedGeneration: g },
     );
     expect(res.error).toBe('stale_generation');
+  });
+
+  function makeStyleCtx() {
+    const patchScreenshotStyle = vi.fn();
+    const patchScreenshotStyleOnFrame = vi.fn(async () => ({ ok: true, frameIndex: 0 }));
+    return {
+      patchScreenshotStyle,
+      patchScreenshotStyleOnFrame,
+      ctx: {
+        ...makeCtx([makeDevice()]),
+        patchScreenshotStyle,
+        patchScreenshotStyleOnFrame,
+      },
+    };
+  }
+
+  it('applies non-status screenshot style keys board-wide through the ctx patch', async () => {
+    const { ctx, patchScreenshotStyle } = makeStyleCtx();
+    const session = createCopilotSession({ getCtx: () => ctx });
+    session.enable();
+    const g = session.generation;
+    const res = await session.dispatch('setScreenshotStyle', { fitMode: 'cover' }, { paceMs: 0 });
+    session.disable();
+    expect(res.ok).toBe(true);
+    expect(patchScreenshotStyle).toHaveBeenCalledWith({ fitMode: 'cover' });
+    expect(session.generation).toBe(g + 1);
+  });
+
+  it('forwards mixed status-bar + chrome patches through the ctx patch', async () => {
+    const { ctx, patchScreenshotStyle } = makeStyleCtx();
+    const session = createCopilotSession({ getCtx: () => ctx });
+    session.enable();
+    const res = await session.dispatch(
+      'setScreenshotStyle',
+      { patch: { fitMode: 'cover', statusBarTheme: 'light' } },
+      { paceMs: 0 },
+    );
+    session.disable();
+    expect(res.ok).toBe(true);
+    expect(patchScreenshotStyle).toHaveBeenCalledWith({ fitMode: 'cover', statusBarTheme: 'light' });
+  });
+
+  it('keeps the real sidebar click for status-bar-only style updates', async () => {
+    const { ctx, patchScreenshotStyle } = makeStyleCtx();
+    const session = createCopilotSession({ getCtx: () => ctx });
+    const events = [];
+    session.subscribe((e) => events.push(e));
+    session.enable();
+    const res = await session.dispatch(
+      'setScreenshotStyle',
+      { statusBarTheme: 'light' },
+      { paceMs: 0 },
+    );
+    session.disable();
+    expect(res.ok).toBe(true);
+    expect(patchScreenshotStyle).not.toHaveBeenCalled();
+    expect(events.some((e) => e.phase === 'apply' && e.uiTarget === 'status-bar-theme:light')).toBe(true);
+  });
+
+  it('rejects an empty screenshot style patch', async () => {
+    const { ctx, patchScreenshotStyle } = makeStyleCtx();
+    const session = createCopilotSession({ getCtx: () => ctx });
+    session.enable();
+    const res = await session.dispatch('setScreenshotStyle', {}, { paceMs: 0 });
+    session.disable();
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe('no_style_patch');
+    expect(patchScreenshotStyle).not.toHaveBeenCalled();
   });
 });
