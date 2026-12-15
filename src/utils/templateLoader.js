@@ -148,10 +148,10 @@ export function loadTemplate(templateId) {
       : platform;
     const template = structuredClone(base);
     // Drop merge bookkeeping so canvas engine only sees slide layers.
+    // Keep `device`: overflow frames (resolveExtraFrameDesign) inherit pack geometry from it.
     delete template.extends;
     delete template.layout;
     delete template.style;
-    delete template.device;
     return template;
   })();
   TEMPLATE_CACHE[templateId].catch(() => delete TEMPLATE_CACHE[templateId]);

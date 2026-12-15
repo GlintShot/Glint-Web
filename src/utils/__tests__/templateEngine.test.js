@@ -164,8 +164,24 @@ describe('getScreenshotSlotCount', () => {
     expect(slots % slides.length).toBe(0);
   });
 
-  it('gives the default expansion three device slots per slide', () => {
-    expect(getScreenshotSlotCount(makeTemplate())).toBe(15);
+  it('counts one slot per slide for the default expansion', () => {
+    expect(getScreenshotSlotCount(makeTemplate())).toBe(5);
+  });
+
+  it('counts multiple devices on one slide as separate slots', () => {
+    const multi = makeTemplate({
+      slides: [
+        {
+          id: 'pair',
+          layers: [
+            { type: 'device', slot: 0 },
+            { type: 'device', slot: 1 },
+          ],
+        },
+        { id: 'single', layers: [{ type: 'device', slot: 2 }] },
+      ],
+    });
+    expect(getScreenshotSlotCount(multi)).toBe(3);
   });
 });
 

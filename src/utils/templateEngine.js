@@ -608,7 +608,9 @@ export function getScreenshotSlotCount(template) {
     return Math.max(1, ...slots, 1);
   }
   return slides.reduce((sum, slide) => {
-    const slots = (slide.layers ?? [])
+    // Bind pack-wide slots to slide-local ones before counting, so a single-device
+    // slide authored as slot 3 still needs exactly one screenshot.
+    const slots = (bindSlideToFrameShot(slide).layers ?? [])
       .filter((l) => l.type === 'screenshot' || l.type === 'device')
       .map((l) => (l.slot ?? 0) + 1);
     return sum + Math.max(1, ...slots, 1);
@@ -927,7 +929,9 @@ export async function renderBatch(screenshots, template, metadata = {}, themes =
   let urlCursor = 0;
 
   for (let i = 0; i < slides.length; i++) {
-    const slide = slides[i];
+    // Pack-wide slots (0..4) are slide-local once each slide renders against its own
+    // screenshot chunk; binding first keeps slot N from reaching past the chunk.
+    const slide = bindSlideToFrameShot(slides[i]);
     const slideTemplate = {
       ...template,
       canvas: baseCanvas,
@@ -939,10 +943,12 @@ export async function renderBatch(screenshots, template, metadata = {}, themes =
       ...(slide.layers || [])
         .filter((l) => l.type === 'screenshot' || l.type === 'device')
         .map((l) => (l.slot ?? 0) + 1),
+      0,
     );
     const chunk = [];
     for (let s = 0; s < slots; s++) {
-      chunk.push(screenshots[urlCursor + s] || screenshots[s % Math.max(1, screenshots.length)]);
+      const at = urlCursor + s;
+      chunk.push(screenshots[at] ?? screenshots[at % Math.max(1, screenshots.length)]);
     }
     urlCursor += slots;
 
