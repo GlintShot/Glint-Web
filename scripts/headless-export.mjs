@@ -6,12 +6,13 @@
  *   node scripts/headless-export.mjs \
  *     --session ../path/to/glint_screenshots \
  *     --template blink-play \
- *     --out ./out.zip \
+ *     [--out ./out.zip] \
  *     [--app MyApp] \
  *     [--layout flat|fastlane] [--locale en-US] \
  *     [--base http://127.0.0.1:4173]
  *
  * ZIP entries: flat → Frame_1.png …; fastlane → deliver/supply folders for --locale.
+ * --out defaults to the ZIP name derived from --app (MyApp.zip), else glint.zip.
  * Requires a running Glint Web build (`npm run build && npm run preview`)
  * and Playwright (`npx playwright install chromium`).
  */
@@ -72,7 +73,7 @@ async function loadSessionScreenshots(sessionDir) {
 async function main() {
   const sessionDir = arg('session');
   const template = arg('template', 'blink-play');
-  const out = arg('out', 'glint.zip');
+  const out = arg('out', null);
   const app = arg('app', 'glint');
   const base = arg('base', process.env.GLINT_WEB_BASE || 'http://127.0.0.1:4173');
 
@@ -131,9 +132,10 @@ async function main() {
     process.exit(1);
   }
 
+  const outPath = out || result.zipName || 'glint.zip';
   const buf = Buffer.from(result.zipBase64, 'base64');
-  await writeFile(path.resolve(out), buf);
-  console.log(`Wrote ${out} (${result.count} files, template=${result.templateId})`);
+  await writeFile(path.resolve(outPath), buf);
+  console.log(`Wrote ${outPath} (${result.count} files, template=${result.templateId})`);
   if (hasFlag('json')) {
     console.log(JSON.stringify({ ...result, zipBase64: undefined }, null, 2));
   }

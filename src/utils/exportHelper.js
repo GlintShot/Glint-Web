@@ -45,6 +45,20 @@ export function buildExportFilenames(count, { format = 'png', locale = null, fas
   return files;
 }
 
+/**
+ * ZIP entry names for the headless export page and `scripts/headless-export.mjs`.
+ * Flat layout is always Frame_1.png … (the --locale flag only shapes fastlane folders);
+ * fastlane layout uses deliver/supply paths for the requested locale.
+ */
+export function headlessExportFilenames(count, { fastlane = false, locale = 'en-US', store = 'play/phone' } = {}) {
+  return buildExportFilenames(count, {
+    format: 'png',
+    fastlane,
+    locale: fastlane ? locale : null,
+    store,
+  });
+}
+
 /** Pack data-URL images or raw SVG/text into a ZIP and download. */
 export async function downloadBatchZip(payloads, filenames, zipName = 'glint.zip') {
   const blob = await buildZipBlob(payloads, filenames);

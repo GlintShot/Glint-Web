@@ -5,9 +5,9 @@ import { framesFromTemplate } from '../hooks/useFrames';
 import { applyDesignToFrame } from '../utils/templateEngine';
 import { createCanvas } from '../utils/canvasEngine';
 import {
-  buildExportFilenames,
   buildZipBlob,
   EXPORT_PRESETS,
+  headlessExportFilenames,
   resolveStoreKey,
   zipFileName,
 } from '../utils/exportHelper';
@@ -73,7 +73,7 @@ export default function HeadlessExport() {
           }
         }
 
-        const filenames = buildExportFilenames(dataUrls.length, { format: 'png', fastlane, locale, store });
+        const filenames = headlessExportFilenames(dataUrls.length, { fastlane, locale, store });
         const blob = await buildZipBlob(dataUrls, filenames);
         const buf = await blob.arrayBuffer();
         const bytes = new Uint8Array(buf);
@@ -82,11 +82,12 @@ export default function HeadlessExport() {
         const zipBase64 = btoa(binary);
 
         if (cancelled) return;
-        setStatus(`OK · ${dataUrls.length} PNGs · Glint-ss.zip`);
+        const zipName = zipFileName(exportName);
+        setStatus(`OK · ${dataUrls.length} PNGs · ${zipName}`);
         done({
           ok: true,
           zipBase64,
-          zipName: zipFileName(exportName),
+          zipName,
           filenames,
           count: dataUrls.length,
           store,

@@ -3,6 +3,7 @@ import {
   buildExportFilenames,
   buildZipBlob,
   generateSessionJson,
+  headlessExportFilenames,
   zipFileName,
   EXPORT_PRESETS,
 } from '../exportHelper.js';
@@ -32,6 +33,27 @@ describe('exportHelper', () => {
     expect(buildExportFilenames(2, { format: 'svg' })).toEqual([
       'Frame_1.svg',
       'Frame_2.svg',
+    ]);
+  });
+
+  it('keeps headless flat entries at Frame_N.png regardless of locale', () => {
+    expect(headlessExportFilenames(2, { locale: 'en-US' })).toEqual([
+      'Frame_1.png',
+      'Frame_2.png',
+    ]);
+    expect(headlessExportFilenames(2, { locale: 'de-DE' })).toEqual([
+      'Frame_1.png',
+      'Frame_2.png',
+    ]);
+  });
+
+  it('uses fastlane folders for headless fastlane entries', () => {
+    expect(headlessExportFilenames(2, { fastlane: true, locale: 'de-DE', store: 'ios/iphone' })).toEqual([
+      'fastlane/screenshots/de-DE/1_ios_screen.png',
+      'fastlane/screenshots/de-DE/2_ios_screen.png',
+    ]);
+    expect(headlessExportFilenames(1, { fastlane: true, locale: 'en-US', store: 'play/phone' })).toEqual([
+      'fastlane/metadata/android/en-US/images/phoneScreenshots/1.png',
     ]);
   });
 
