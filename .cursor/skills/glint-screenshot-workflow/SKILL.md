@@ -28,7 +28,7 @@ Prefer **Mode 2** unless the user asks to watch/edit live together.
 2. **Validate** - MCP `glint_validate_session` or check `session.json` + PNGs.
 3. **Polish** - Mode 2: `glint_render` / export tools; Mode 1: Glint Web import → template → captions / colors / scale / rotation.
 4. **Export** - ZIP from Web, or MCP `glint_export`.
-5. **QA** - Copy for Glint View → paste on device.
+5. **QA** - **Copy session JSON** → paste on device.
 
 ## Agent / MCP tools
 
