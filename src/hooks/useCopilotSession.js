@@ -8,10 +8,9 @@ export function useCopilotSession({ onDirty, getMeta, ...ctx }) {
   const [ui, setUi] = useState(() => ({
     enabled: false,
     paused: true,
-    token: null,
-    pairCode: null,
     generation: 0,
     status: null,
+    link: 'offline',
   }));
 
   const ctxRef = useRef({});
@@ -32,25 +31,17 @@ export function useCopilotSession({ onDirty, getMeta, ...ctx }) {
 
   // Sync UI with session (including sessionStorage restore on mount).
   useEffect(() => {
-    const snap = session.getState();
-    setUi({
-      enabled: snap.enabled,
-      paused: snap.paused,
-      token: snap.token,
-      pairCode: snap.pairCode,
-      generation: snap.generation,
-      status: session.status,
-    });
-    const unsub = session.subscribe((event) => {
+    const sync = () => {
       setUi({
         enabled: session.enabled,
         paused: session.paused,
-        token: session.token,
-        pairCode: session.pairCode,
         generation: session.generation,
-        status: event,
+        status: session.status,
+        link: session.link,
       });
-    });
+    };
+    sync();
+    const unsub = session.subscribe(sync);
     const uninstall = installCopilotBridge(session);
     return () => {
       unsub();
@@ -68,18 +59,6 @@ export function useCopilotSession({ onDirty, getMeta, ...ctx }) {
     [session],
   );
   const getEditorState = useCallback(() => session.getEditorState(), [session]);
-  const copyPairCode = useCallback(async () => {
-    const code = session.pairCode;
-    if (!code || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
-      return false;
-    }
-    try {
-      await navigator.clipboard.writeText(code);
-      return true;
-    } catch {
-      return false;
-    }
-  }, [session]);
 
   return {
     ...ui,
@@ -90,7 +69,6 @@ export function useCopilotSession({ onDirty, getMeta, ...ctx }) {
     bump,
     dispatch,
     getEditorState,
-    copyPairCode,
     session,
   };
 }

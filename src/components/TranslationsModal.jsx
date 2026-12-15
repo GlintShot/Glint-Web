@@ -26,9 +26,9 @@ function thumbOf(canvas) {
   }
 }
 
-function aiPrompt(pairCode, targets) {
+function aiPrompt(targets) {
   return [
-    `Use the Glint MCP tools on board ${pairCode}.`,
+    'Use the Glint MCP tools on my open Glint board.',
     '1. Call glint_editor_state and read every frames[].texts[] caption (English is en-US).',
     `2. Translate each caption into: ${targets.join(', ')}. Keep them short, punchy app-store captions; keep line breaks, emoji and brand names.`,
     '3. Call glint_editor_dispatch with op "setLocaleText" and args { items: [{ locale, frameIndex, textIndex, text }, ...] } (one call per language is fine).',
@@ -185,12 +185,11 @@ export default function TranslationsModal({
       setNotice('Add at least one language first, then ask AI to translate.');
       return;
     }
-    const code = copilot.pairCode;
     try {
-      await navigator.clipboard.writeText(aiPrompt(code, targets));
-      setNotice(`Prompt copied for board ${code}. Paste it into your AI agent (Cursor, Claude…) with Glint MCP; captions fill in here live.`);
+      await navigator.clipboard.writeText(aiPrompt(targets));
+      setNotice('Prompt copied. Paste it into your AI agent (Cursor, Claude…) with Glint MCP; it targets the board you are working in and captions fill in here live.');
     } catch {
-      setNotice(`Board ${code}: ask your agent to translate captions into ${targets.join(', ')} with setLocaleText.`);
+      setNotice(`Ask your agent to translate captions into ${targets.join(', ')} with glint_editor_dispatch setLocaleText; it targets the board you are working in.`);
     }
   };
 
@@ -332,7 +331,7 @@ export default function TranslationsModal({
           >
             <Download size={14} /> Download sheet
           </button>
-          {copilot?.enabled && !copilot.paused && copilot.pairCode && (
+          {copilot?.enabled && !copilot.paused && (
             <button
               type="button"
               onClick={askAi}

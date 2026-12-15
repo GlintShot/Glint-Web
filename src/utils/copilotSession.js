@@ -1,23 +1,26 @@
 /**
- * Copilot session - generation lock, pause/takeover, telepresence events.
- * Agents attach to a board by short pairCode (not by opening a new tab).
+ * Copilot session - generation lock, pause/takeover, telepresence, and presence.
+ *
+ * Agents no longer pair with a board code. While "Allow agent" is on, the tab:
+ *  - reports presence (focused / visible / lastActiveAt / lastEditedAt) so the
+ *    Glint MCP bridge can auto-target the tab the user is working in;
+ *  - keeps a local WebSocket link to the MCP bridge (primary transport);
+ *  - exposes window.__GLINT_COPILOT__ for the Chrome CDP fallback.
  */
 import { CANVAS_AGENT_OPS, SCREENSHOT_STYLE_KEYS, runCanvasOp } from './canvasAgent.js';
-import {
-  applyTitlePair,
-  findBoard,
-  listBoards,
-  newPairCode,
-  removeBoard,
-  upsertBoard,
-} from './copilotRegistry.js';
+import { createCopilotLink } from './copilotLink.js';
 
-const CHANNEL = 'glint-copilot';
 /** Per-tab: survive reload/HMR until user hits Close on Copilot. */
-const PERSIST_KEY = 'glint.copilot.tab.v1';
+const PERSIST_KEY = 'glint.copilot.tab.v2';
 /** Default telepresence pace - snappy, still readable. */
 const DEFAULT_PACE_MS = 90;
 const DEFAULT_BOARD_PACE_MS = 100;
+/** Presence heartbeat + throttle for user-activity updates. */
+const HEARTBEAT_MS = 5_000;
+const ACTIVITY_PRESENCE_MS = 300;
+/** Tab title markers while Allow agent is on: "● Glint — Blink (agent)". */
+const TITLE_MARK = /^(?:●|⏸)\s*/;
+const LEGACY_TITLE_MARK = /^\[Glint [A-Z0-9]{4}\]\s*/;
 /** The only screenshot-style keys that map to real sidebar controls. */
 const STATUS_BAR_STYLE_KEYS = new Set(['statusBarEnabled', 'statusBarTheme']);
 
@@ -34,22 +37,11 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-function newToken() {
-  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
-  return `copilot-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
 function newTabId() {
-  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
-  return `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-function storage() {
-  try {
-    return typeof localStorage !== 'undefined' ? localStorage : null;
-  } catch {
-    return null;
-  }
+  const bytes = new Uint8Array(4);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  return `tab-${[...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
 }
 
 function tabStorage() {
@@ -67,7 +59,7 @@ function readPersistedSession() {
     const raw = store.getItem(PERSIST_KEY);
     if (!raw) return null;
     const data = JSON.parse(raw);
-    if (!data?.enabled || !data?.pairCode || !data?.token || !data?.tabId) return null;
+    if (!data?.enabled || !data?.tabId) return null;
     return data;
   } catch {
     return null;
@@ -89,34 +81,48 @@ function writePersistedSession(snapshot) {
 }
 
 /**
- * @param {{ getCtx: () => object, onDirty?: () => void, getMeta?: () => object }} opts
+ * @param {{
+ *   getCtx: () => object,
+ *   onDirty?: () => void,
+ *   getMeta?: () => object,
+ *   createLink?: (opts: object) => object,
+ *   WebSocketImpl?: typeof WebSocket | null,
+ * }} opts
  */
-export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
+export function createCopilotSession({
+  getCtx,
+  onDirty,
+  getMeta,
+  createLink,
+  WebSocketImpl,
+} = {}) {
   const restored = readPersistedSession();
+  const doc = typeof document !== 'undefined' ? document : null;
+  const win = typeof window !== 'undefined' ? window : null;
   let enabled = !!restored?.enabled;
   let paused = restored ? !!restored.paused : true;
-  let token = restored?.token || null;
-  let pairCode = restored?.pairCode || null;
   let tabId = restored?.tabId || newTabId();
   let generation = Number.isFinite(restored?.generation) ? restored.generation : 0;
   let applying = false;
   let status = null;
-  let baseTitle = typeof document !== 'undefined' ? document.title : '';
+  let baseTitle = doc
+    ? String(doc.title || '').replace(TITLE_MARK, '').replace(LEGACY_TITLE_MARK, '')
+    : '';
   const listeners = new Set();
+
+  // --- presence: what the agent uses to pick the tab the user is working in ---
+  let focused = false;
+  let visible = doc ? doc.visibilityState !== 'hidden' : true;
+  let lastActiveAt = Date.now();
+  let lastEditedAt = 0;
+  let linkState = 'offline';
+  let link = null;
   let heartbeat = null;
+  let activityTimer = null;
+  let presenceInstalled = false;
 
   const persist = () => {
-    writePersistedSession(
-      enabled
-        ? { enabled: true, paused, token, pairCode, tabId, generation }
-        : null,
-    );
-  };
-
-  const startHeartbeat = () => {
-    if (heartbeat) clearInterval(heartbeat);
-    if (!enabled) return;
-    heartbeat = setInterval(() => publishRegistry(), 8_000);
+    writePersistedSession(enabled ? { enabled: true, paused, tabId, generation } : null);
   };
 
   const emit = (event) => {
@@ -128,45 +134,222 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
         /* ignore listener errors */
       }
     }
-    try {
-      if (typeof BroadcastChannel !== 'undefined') {
-        const bc = new BroadcastChannel(CHANNEL);
-        bc.postMessage({ type: 'glint-copilot-event', ...event });
-        bc.close();
-      }
-    } catch {
-      /* SSR / restricted */
-    }
-  };
-
-  const publishRegistry = (focused) => {
-    const store = storage();
-    if (!store || !enabled || !pairCode) return;
-    const meta = getMeta?.() || {};
-    upsertBoard(store, {
-      tabId,
-      pairCode,
-      token,
-      href: typeof location !== 'undefined' ? location.href : '',
-      title: typeof document !== 'undefined' ? document.title : '',
-      frameCount: meta.frameCount ?? null,
-      templateId: meta.templateId ?? null,
-      enabled: true,
-      focused: focused ?? (typeof document !== 'undefined' ? document.hasFocus() : true),
-      updatedAt: Date.now(),
-    });
-  };
-
-  const clearRegistry = () => {
-    const store = storage();
-    if (!store) return;
-    removeBoard(store, tabId);
   };
 
   const syncTitle = () => {
-    if (typeof document === 'undefined') return;
-    document.title = applyTitlePair(baseTitle || document.title, enabled ? pairCode : null);
+    if (!doc) return;
+    if (!enabled) {
+      doc.title = baseTitle || doc.title;
+      return;
+    }
+    const meta = getMeta?.() || {};
+    const name = meta.templateName || meta.templateId || 'Editor';
+    doc.title = `${paused ? '⏸' : '●'} Glint — ${name} (${paused ? 'paused' : 'agent'})`;
   };
+
+  function getPresence() {
+    syncTitle();
+    const meta = getMeta?.() || {};
+    return {
+      tabId,
+      enabled,
+      paused,
+      focused: enabled ? focused : false,
+      visible: enabled ? visible : true,
+      lastActiveAt,
+      lastEditedAt,
+      href: typeof location !== 'undefined' ? location.href : '',
+      title: doc ? doc.title : '',
+      templateId: meta.templateId ?? null,
+      templateName: meta.templateName ?? null,
+      frameCount: meta.frameCount ?? null,
+      generation,
+    };
+  }
+
+  function publishPresence() {
+    if (!enabled) return;
+    syncTitle();
+    link?.sendPresence?.(getPresence());
+  }
+
+  // --- presence listeners (focus / visibility / user activity) ---
+  const onFocus = () => {
+    if (!enabled) return;
+    focused = true;
+    lastActiveAt = Date.now();
+    publishPresence();
+  };
+  const onBlur = () => {
+    if (!enabled) return;
+    focused = false;
+    publishPresence();
+  };
+  const onVisibility = () => {
+    if (!enabled) return;
+    visible = doc ? doc.visibilityState !== 'hidden' : true;
+    focused = visible && doc ? !!doc.hasFocus?.() : false;
+    if (visible) lastActiveAt = Date.now();
+    publishPresence();
+  };
+  const onActivity = () => {
+    if (!enabled) return;
+    lastActiveAt = Date.now();
+    if (activityTimer) return;
+    activityTimer = setTimeout(() => {
+      activityTimer = null;
+      publishPresence();
+    }, ACTIVITY_PRESENCE_MS);
+  };
+
+  function installPresenceListeners() {
+    if (presenceInstalled) return;
+    presenceInstalled = true;
+    try {
+      win?.addEventListener?.('focus', onFocus);
+      win?.addEventListener?.('blur', onBlur);
+      doc?.addEventListener?.('visibilitychange', onVisibility);
+      doc?.addEventListener?.('pointerdown', onActivity, { passive: true });
+      doc?.addEventListener?.('keydown', onActivity, { passive: true });
+    } catch {
+      /* restricted */
+    }
+  }
+
+  function removePresenceListeners() {
+    if (!presenceInstalled) return;
+    presenceInstalled = false;
+    try {
+      win?.removeEventListener?.('focus', onFocus);
+      win?.removeEventListener?.('blur', onBlur);
+      doc?.removeEventListener?.('visibilitychange', onVisibility);
+      doc?.removeEventListener?.('pointerdown', onActivity);
+      doc?.removeEventListener?.('keydown', onActivity);
+    } catch {
+      /* restricted */
+    }
+  }
+
+  function refreshFocus() {
+    focused = doc ? !!doc.hasFocus?.() : false;
+    visible = doc ? doc.visibilityState !== 'hidden' : true;
+    if (!visible) focused = false;
+  }
+
+  // --- local WebSocket link to the Glint MCP bridge ---
+  function setLinkState(next) {
+    if (linkState === next) return;
+    linkState = next;
+    emit({
+      phase: 'transport',
+      link: linkState,
+      connected: linkState === 'connected',
+      tabId,
+      at: Date.now(),
+    });
+  }
+
+  function linkOptions() {
+    const opts = {
+      getPresence,
+      onCommand: ({ method, params }) => handleCommand(method, params),
+      onLinkChange: (next) => setLinkState(next),
+    };
+    if (WebSocketImpl !== undefined) opts.WebSocketImpl = WebSocketImpl;
+    return opts;
+  }
+
+  function startLink() {
+    if (!enabled || link) return;
+    try {
+      link = createLink ? createLink(linkOptions()) : createCopilotLink(linkOptions());
+    } catch {
+      link = null;
+      return;
+    }
+    link?.start?.();
+  }
+
+  function stopLink() {
+    const current = link;
+    link = null;
+    linkState = 'offline';
+    try {
+      current?.stop?.();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function startHeartbeat() {
+    if (heartbeat) clearInterval(heartbeat);
+    if (!enabled) return;
+    heartbeat = setInterval(() => {
+      if (!enabled) return;
+      syncTitle();
+      link?.sendPresence?.(getPresence());
+    }, HEARTBEAT_MS);
+  }
+
+  function stopHeartbeat() {
+    if (heartbeat) clearInterval(heartbeat);
+    heartbeat = null;
+  }
+
+  function startRuntime() {
+    if (!enabled) return;
+    refreshFocus();
+    installPresenceListeners();
+    startHeartbeat();
+    syncTitle();
+    startLink();
+    publishPresence();
+  }
+
+  function stopRuntime() {
+    stopHeartbeat();
+    if (activityTimer) {
+      clearTimeout(activityTimer);
+      activityTimer = null;
+    }
+    removePresenceListeners();
+    stopLink();
+  }
+
+  function handleCommand(method, params = {}) {
+    switch (method) {
+      case 'getState':
+        return api.getState();
+      case 'getEditorState':
+        return api.getEditorState();
+      case 'dispatch':
+        return api.dispatch(params.op, params.args || {}, {
+          present: params.present !== false,
+          paceMs: params.paceMs,
+        });
+      case 'boardPass':
+        return api.boardPass({
+          sourceIndex: params.sourceIndex,
+          targetIndexes: params.targetIndexes,
+          paceMs: params.paceMs,
+        });
+      default:
+        return { ok: false, error: 'unknown_method', method };
+    }
+  }
+
+  if (enabled) {
+    syncTitle();
+    emit({
+      phase: 'session',
+      enabled: true,
+      paused,
+      tabId,
+      generation,
+      restored: true,
+      at: Date.now(),
+    });
+  }
 
   const api = {
     get enabled() {
@@ -174,12 +357,6 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
     },
     get paused() {
       return paused;
-    },
-    get token() {
-      return token;
-    },
-    get pairCode() {
-      return pairCode;
     },
     get tabId() {
       return tabId;
@@ -193,6 +370,9 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
     get status() {
       return status;
     },
+    get link() {
+      return linkState;
+    },
     get ops() {
       return [...CANVAS_AGENT_OPS];
     },
@@ -202,110 +382,81 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
       return () => listeners.delete(fn);
     },
 
-    /** Human (or successful agent) mutate - agents must re-getEditorState. */
+    /** Human edit: bumps generation and marks the tab as recently edited. */
     bump(reason = 'edit') {
       generation += 1;
+      lastEditedAt = Date.now();
       persist();
-      publishRegistry();
-      emit({ phase: 'generation', generation, reason, pairCode, at: Date.now() });
+      publishPresence();
+      emit({ phase: 'generation', generation, reason, at: Date.now() });
       return generation;
     },
 
     enable() {
       enabled = true;
       paused = false;
-      token = newToken();
-      pairCode = newPairCode();
-      if (typeof document !== 'undefined') baseTitle = document.title.replace(/^\[Glint [A-Z0-9]{4}\]\s*/, '');
-      syncTitle();
+      if (!tabId) tabId = newTabId();
+      if (doc) {
+        baseTitle = String(doc.title || '').replace(TITLE_MARK, '').replace(LEGACY_TITLE_MARK, '');
+      }
+      refreshFocus();
+      lastActiveAt = Date.now();
       persist();
-      publishRegistry(true);
-      startHeartbeat();
-      emit({
-        phase: 'session',
-        enabled: true,
-        paused: false,
-        token,
-        pairCode,
-        generation,
-        at: Date.now(),
-      });
-      return { token, pairCode, generation };
+      syncTitle();
+      startRuntime();
+      emit({ phase: 'session', enabled: true, paused: false, tabId, generation, at: Date.now() });
+      return { tabId, generation };
     },
 
     /** User Close - stop agent access for this tab. */
     disable() {
       enabled = false;
       paused = true;
-      token = null;
-      pairCode = null;
-      if (heartbeat) {
-        clearInterval(heartbeat);
-        heartbeat = null;
-      }
-      clearRegistry();
+      stopRuntime();
       writePersistedSession(null);
       syncTitle();
-      emit({
-        phase: 'session',
-        enabled: false,
-        paused: true,
-        token: null,
-        pairCode: null,
-        generation,
-        at: Date.now(),
-      });
+      emit({ phase: 'session', enabled: false, paused: true, tabId, generation, at: Date.now() });
     },
 
     /**
      * React unmount / HMR - keep Allow-agent intent in sessionStorage.
-     * Does not clear pair code; next mount restores.
+     * The bridge link and presence listeners stop; wake() re-arms on remount.
      */
     hibernate() {
-      if (heartbeat) {
-        clearInterval(heartbeat);
-        heartbeat = null;
-      }
+      stopRuntime();
       persist();
     },
 
-    /** Re-arm heartbeat + registry entry after HMR / StrictMode remount. */
+    /** Re-arm presence + bridge link after HMR / StrictMode remount. */
     wake() {
-      if (!enabled || !pairCode) return;
-      publishRegistry(true);
-      startHeartbeat();
+      if (!enabled) return;
+      startRuntime();
     },
 
     pause() {
       paused = true;
       persist();
-      publishRegistry();
-      emit({ phase: 'session', enabled, paused: true, token, pairCode, generation, at: Date.now() });
+      syncTitle();
+      publishPresence();
+      emit({ phase: 'session', enabled, paused: true, tabId, generation, at: Date.now() });
     },
 
     resume() {
       if (!enabled) return false;
       paused = false;
+      lastActiveAt = Date.now();
       persist();
-      publishRegistry(true);
-      emit({ phase: 'session', enabled: true, paused: false, token, pairCode, generation, at: Date.now() });
+      syncTitle();
+      publishPresence();
+      emit({ phase: 'session', enabled: true, paused: false, tabId, generation, at: Date.now() });
       return true;
-    },
-
-    setFocused(focused) {
-      if (!enabled) return;
-      publishRegistry(!!focused);
     },
 
     getState() {
       return {
         ok: true,
-        generation,
-        enabled,
-        paused,
-        token: enabled ? token : null,
-        pairCode: enabled ? pairCode : null,
-        tabId,
+        ...getPresence(),
+        link: linkState,
         ops: [...CANVAS_AGENT_OPS],
       };
     },
@@ -314,29 +465,23 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
       const ctx = getCtx?.();
       if (!ctx) return { ok: false, error: 'no_ctx', generation };
       const res = await runCanvasOp(ctx, 'getEditorState', {});
-      return { ...res, generation, enabled, paused, pairCode, tabId };
+      return { ...res, ...getPresence(), link: linkState };
     },
 
     /**
      * @param {string} op
      * @param {object} args
-     * @param {{ present?: boolean, paceMs?: number, expectedGeneration?: number, token?: string, pairCode?: string }} opts
+     * @param {{ present?: boolean, paceMs?: number, expectedGeneration?: number }} opts
      */
     async dispatch(op, args = {}, opts = {}) {
       const {
         present = true,
         paceMs = DEFAULT_PACE_MS,
         expectedGeneration = null,
-        token: callerToken = null,
-        pairCode: callerPair = null,
       } = opts;
 
       if (!enabled) return { ok: false, error: 'session_disabled' };
       if (paused) return { ok: false, error: 'paused' };
-      if (callerToken && callerToken !== token) return { ok: false, error: 'bad_token' };
-      if (callerPair && String(callerPair).toUpperCase() !== pairCode) {
-        return { ok: false, error: 'bad_pair_code', pairCode };
-      }
       if (expectedGeneration != null && expectedGeneration !== generation) {
         return {
           ok: false,
@@ -380,15 +525,15 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
           return runPresentedOp(ctx, op, args, { present, paceMs });
         }
         const theme = patch.statusBarTheme;
-        const enabled = patch.statusBarEnabled;
+        const statusBarEnabled = patch.statusBarEnabled;
         const uiSteps = [];
-        if (enabled === true) {
+        if (statusBarEnabled === true) {
           uiSteps.push({
             uiTarget: 'status-bar-toggle',
             uiClick: true,
             onlyIfAriaChecked: 'false',
           });
-        } else if (enabled === false) {
+        } else if (statusBarEnabled === false) {
           uiSteps.push({
             uiTarget: 'status-bar-toggle',
             uiClick: true,
@@ -454,8 +599,6 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
         {
           present: true,
           paceMs: opts.paceMs ?? DEFAULT_BOARD_PACE_MS,
-          token: opts.token,
-          pairCode: opts.pairCode ?? pairCode,
           expectedGeneration: opts.expectedGeneration ?? generation,
         },
       );
@@ -491,7 +634,6 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
         uiTarget: step.uiTarget,
         present: true,
         generation,
-        pairCode,
         at: Date.now(),
       });
       if (paceMs > 0) await sleep(Math.round(paceMs * 0.55));
@@ -510,7 +652,6 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
         onlyIfAriaChecked: step.onlyIfAriaChecked,
         present: true,
         generation,
-        pairCode,
         at: Date.now(),
       });
       // Let React handle the real control click before moving on.
@@ -529,7 +670,7 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
       if (!prelude?.ok) {
         applying = false;
         emit({ phase: 'error', op, error: prelude?.error || 'failed', at: Date.now() });
-        return { ...prelude, generation, pairCode };
+        return { ...prelude, generation };
       }
     }
 
@@ -538,7 +679,7 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
       if (paused) {
         applying = false;
         emit({ phase: 'aborted', op, reason: 'paused', applied, at: Date.now() });
-        return { ok: false, error: 'paused', applied, generation, pairCode };
+        return { ok: false, error: 'paused', applied, generation };
       }
 
       emit({
@@ -549,7 +690,6 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
         frameIndex,
         present: true,
         generation,
-        pairCode,
         at: Date.now(),
       });
       if (paceMs > 0) await sleep(Math.round(paceMs * 0.35));
@@ -562,7 +702,6 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
         frameIndex,
         present: true,
         generation,
-        pairCode,
         at: Date.now(),
       });
 
@@ -586,7 +725,7 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
       generation += 1;
       persist();
     }
-    publishRegistry();
+    publishPresence();
     applying = false;
     const result = { ok: true, applied, applyViaUi, ...(prelude?.ok ? {} : { prelude }) };
     emit({
@@ -596,10 +735,9 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
       label: uiLabel || describeOp(op, args),
       result,
       generation,
-      pairCode,
       at: Date.now(),
     });
-    return { ...result, generation, pairCode };
+    return { ...result, generation };
   }
 
   async function runPresentedOp(ctx, op, args, { present, paceMs }) {
@@ -614,7 +752,6 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
       frameIndex,
       present,
       generation,
-      pairCode,
       at: Date.now(),
     });
 
@@ -634,7 +771,6 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
       frameIndex,
       present,
       generation,
-      pairCode,
       at: Date.now(),
     });
 
@@ -650,7 +786,7 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
     if (result?.ok && op !== 'getEditorState' && op !== 'selectFrame' && op !== 'selectDevice') {
       generation += 1;
       onDirty?.();
-      publishRegistry();
+      publishPresence();
     }
 
     applying = false;
@@ -662,11 +798,10 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
       result,
       frameIndex,
       generation,
-      pairCode,
       at: Date.now(),
     });
 
-    return { ...result, generation, pairCode };
+    return { ...result, generation };
   }
 
   async function runBoardMatch(ctx, args, { paceMs }) {
@@ -679,7 +814,6 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
       frameIndex: sourceIndex,
       present: true,
       generation,
-      pairCode,
       at: Date.now(),
     });
 
@@ -687,7 +821,7 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
     if (!srcSel.ok) {
       applying = false;
       emit({ phase: 'error', op: 'matchDeviceTransform', error: srcSel.error, at: Date.now() });
-      return { ...srcSel, generation, pairCode };
+      return { ...srcSel, generation };
     }
     if (paceMs > 0) await sleep(paceMs);
     if (paused) {
@@ -712,7 +846,7 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
       if (paused) {
         applying = false;
         emit({ phase: 'aborted', op: 'matchDeviceTransform', reason: 'paused', at: Date.now() });
-        return { ok: false, error: 'paused', applied, generation, pairCode };
+        return { ok: false, error: 'paused', applied, generation };
       }
 
       emit({
@@ -722,7 +856,6 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
         frameIndex: ti,
         present: true,
         generation,
-        pairCode,
         at: Date.now(),
       });
       await runCanvasOp(ctx, 'selectFrame', { frameIndex: ti });
@@ -735,7 +868,6 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
         frameIndex: ti,
         present: true,
         generation,
-        pairCode,
         at: Date.now(),
       });
       const scaleRes = await runCanvasOp(ctx, 'setDeviceScale', { frameIndex: ti, pct: scalePct });
@@ -748,7 +880,6 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
         frameIndex: ti,
         present: true,
         generation,
-        pairCode,
         at: Date.now(),
       });
       const angleRes = await runCanvasOp(ctx, 'setDeviceAngle', { frameIndex: ti, degrees: angle });
@@ -760,7 +891,7 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
 
     generation += 1;
     onDirty?.();
-    publishRegistry();
+    publishPresence();
     applying = false;
     const result = {
       ok: true,
@@ -776,29 +907,9 @@ export function createCopilotSession({ getCtx, onDirty, getMeta } = {}) {
       result,
       frameIndex: sourceIndex,
       generation,
-      pairCode,
       at: Date.now(),
     });
-    return { ...result, generation, pairCode };
-  }
-
-  if (enabled && pairCode) {
-    if (typeof document !== 'undefined') {
-      baseTitle = document.title.replace(/^\[Glint [A-Z0-9]{4}\]\s*/, '');
-      syncTitle();
-    }
-    publishRegistry(true);
-    startHeartbeat();
-    emit({
-      phase: 'session',
-      enabled: true,
-      paused,
-      token,
-      pairCode,
-      generation,
-      restored: true,
-      at: Date.now(),
-    });
+    return { ...result, generation };
   }
 
   return api;
@@ -841,61 +952,42 @@ function describeOp(op, args) {
   }
 }
 
-/** Attach a stable bridge on window for local agents / browser tools / future MCP. */
+/** Attach a stable bridge on window for the Chrome CDP fallback / local tools. */
 export function installCopilotBridge(session) {
   if (typeof window === 'undefined') return () => {};
 
   const bridge = {
-    channel: CHANNEL,
-    /** Prefer this: list open Allow-agent boards in this browser profile. */
-    listBoards: () => {
-      const store = storage();
-      return store ? listBoards(store) : [];
-    },
-    findBoard: (pairCode) => {
-      const store = storage();
-      return store ? findBoard(store, pairCode) : null;
-    },
-    /**
-     * True if this tab owns the pair code. Agents must drive THIS tab's window,
-     * not open a new Glint Web URL.
-     */
-    isThisBoard: (pairCode) =>
-      !!(session.enabled && pairCode && String(pairCode).toUpperCase() === session.pairCode),
-    get enabled() {
-      return session.enabled;
-    },
-    get generation() {
-      return session.generation;
-    },
-    get pairCode() {
-      return session.enabled ? session.pairCode : null;
-    },
-    getToken: () => (session.enabled ? session.token : null),
+    version: 2,
+    channel: 'glint-copilot',
     getState: () => session.getState(),
     getEditorState: () => session.getEditorState(),
     dispatch: (op, args, opts) => session.dispatch(op, args, opts),
-    /** Board pass: cursor walks every frame; shared transform from source. */
     boardPass: (opts) => session.boardPass(opts),
-    ops: () => session.ops,
+    get ops() {
+      return session.ops;
+    },
+    get enabled() {
+      return session.enabled;
+    },
+    get paused() {
+      return session.paused;
+    },
+    get tabId() {
+      return session.tabId;
+    },
+    get link() {
+      return session.link;
+    },
   };
 
   window.__GLINT_COPILOT__ = bridge;
 
-  // Effect cleanup (HMR / StrictMode) hibernates without clearing the pair code;
-  // re-arm the heartbeat so the board stays discoverable.
+  // Re-arm presence listeners + local bridge link after mount / HMR. Allow
+  // agent intent survives remounts and is only cleared by Close.
   session.wake?.();
 
-  const onFocus = () => session.setFocused?.(true);
-  const onBlur = () => session.setFocused?.(false);
-  window.addEventListener('focus', onFocus);
-  window.addEventListener('blur', onBlur);
-
   return () => {
-    window.removeEventListener('focus', onFocus);
-    window.removeEventListener('blur', onBlur);
     if (window.__GLINT_COPILOT__ === bridge) delete window.__GLINT_COPILOT__;
-    // Keep Allow-agent across HMR / remount - only Close clears it.
-    session.hibernate();
+    session.hibernate?.();
   };
 }

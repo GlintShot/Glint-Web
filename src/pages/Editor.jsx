@@ -402,6 +402,7 @@ export default function Editor() {
     getMeta: () => ({
       frameCount: framesRef.current.length,
       templateId: template?.id || null,
+      templateName: template?.name || null,
     }),
   });
 
@@ -1724,13 +1725,12 @@ export default function Editor() {
             <CopilotBar
               enabled={copilot.enabled}
               paused={copilot.paused}
-              pairCode={copilot.pairCode}
+              link={copilot.link}
               status={copilot.status}
               onEnable={copilot.enable}
               onDisable={copilot.disable}
               onPause={copilot.pause}
               onResume={copilot.resume}
-              onCopyPair={copilot.copyPairCode}
             />
             <div className="pointer-events-auto flex items-center gap-0.5 bg-glint-surface/95 backdrop-blur-md border border-glint-border rounded-xl px-1.5 py-1 shadow-2xl">
             <ToolBtn onClick={handleAddText} title="Add text (T)">

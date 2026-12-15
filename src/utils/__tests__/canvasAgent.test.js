@@ -131,7 +131,7 @@ describe('canvasAgent', () => {
 describe('copilotSession', () => {
   it('blocks dispatch when disabled or paused', async () => {
     const ctx = makeCtx([makeDevice()]);
-    const session = createCopilotSession({ getCtx: () => ctx });
+    const session = createCopilotSession({ getCtx: () => ctx, WebSocketImpl: null });
     expect((await session.dispatch('selectFrame', { frameIndex: 0 })).error).toBe('session_disabled');
     session.enable();
     session.pause();
@@ -140,7 +140,7 @@ describe('copilotSession', () => {
 
   it('rejects stale generation and advances on mutate', async () => {
     const ctx = makeCtx([makeDevice()]);
-    const session = createCopilotSession({ getCtx: () => ctx });
+    const session = createCopilotSession({ getCtx: () => ctx, WebSocketImpl: null });
     session.enable();
     const g = session.generation;
     const bad = await session.dispatch(
@@ -160,7 +160,7 @@ describe('copilotSession', () => {
 
   it('human bump invalidates prior expectedGeneration', async () => {
     const ctx = makeCtx([makeDevice()]);
-    const session = createCopilotSession({ getCtx: () => ctx });
+    const session = createCopilotSession({ getCtx: () => ctx, WebSocketImpl: null });
     session.enable();
     const g = session.generation;
     session.bump('human');
@@ -188,7 +188,7 @@ describe('copilotSession', () => {
 
   it('applies non-status screenshot style keys board-wide through the ctx patch', async () => {
     const { ctx, patchScreenshotStyle } = makeStyleCtx();
-    const session = createCopilotSession({ getCtx: () => ctx });
+    const session = createCopilotSession({ getCtx: () => ctx, WebSocketImpl: null });
     session.enable();
     const g = session.generation;
     const res = await session.dispatch('setScreenshotStyle', { fitMode: 'cover' }, { paceMs: 0 });
@@ -200,7 +200,7 @@ describe('copilotSession', () => {
 
   it('forwards mixed status-bar + chrome patches through the ctx patch', async () => {
     const { ctx, patchScreenshotStyle } = makeStyleCtx();
-    const session = createCopilotSession({ getCtx: () => ctx });
+    const session = createCopilotSession({ getCtx: () => ctx, WebSocketImpl: null });
     session.enable();
     const res = await session.dispatch(
       'setScreenshotStyle',
@@ -214,7 +214,7 @@ describe('copilotSession', () => {
 
   it('keeps the real sidebar click for status-bar-only style updates', async () => {
     const { ctx, patchScreenshotStyle } = makeStyleCtx();
-    const session = createCopilotSession({ getCtx: () => ctx });
+    const session = createCopilotSession({ getCtx: () => ctx, WebSocketImpl: null });
     const events = [];
     session.subscribe((e) => events.push(e));
     session.enable();
@@ -231,7 +231,7 @@ describe('copilotSession', () => {
 
   it('rejects an empty screenshot style patch', async () => {
     const { ctx, patchScreenshotStyle } = makeStyleCtx();
-    const session = createCopilotSession({ getCtx: () => ctx });
+    const session = createCopilotSession({ getCtx: () => ctx, WebSocketImpl: null });
     session.enable();
     const res = await session.dispatch('setScreenshotStyle', {}, { paceMs: 0 });
     session.disable();
