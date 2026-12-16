@@ -118,6 +118,16 @@ describe('createCopilotSession - Allow agent', () => {
     expect(document.title).toBe('Glint Editor');
   });
 
+  it('labels a scratch board without a template as Untitled board', () => {
+    const api = makeSession({ meta: { frameCount: 5, templateId: null, templateName: null } });
+    api.enable();
+    expect(document.title).toBe('● Glint — Untitled board (agent)');
+    api.pause();
+    expect(document.title).toBe('⏸ Glint — Untitled board (paused)');
+    api.disable();
+    expect(document.title).toBe('Glint Editor');
+  });
+
   it('strips a legacy [Glint CODE] title marker from the base title', () => {
     document.title = '[Glint K7MP] Glint Editor';
     const api = makeSession();

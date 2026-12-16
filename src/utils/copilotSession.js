@@ -143,7 +143,7 @@ export function createCopilotSession({
       return;
     }
     const meta = getMeta?.() || {};
-    const name = meta.templateName || meta.templateId || 'Editor';
+    const name = meta.templateName || meta.templateId || 'Untitled board';
     doc.title = `${paused ? '⏸' : '●'} Glint — ${name} (${paused ? 'paused' : 'agent'})`;
   };
 
