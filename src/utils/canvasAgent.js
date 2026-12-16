@@ -87,6 +87,8 @@ export function getEditorState(ctx) {
             angle: Math.round(device.angle || 0),
             width: size?.width ?? 0,
             height: size?.height ?? 0,
+            statusBarEnabled: !!device.glintChrome?.statusBarEnabled,
+            statusBarTheme: device.glintChrome?.statusBarTheme || 'dark',
             left: Math.round(device.left || 0),
             top: Math.round(device.top || 0),
             centerX: Math.round(geo?.x ?? 0),

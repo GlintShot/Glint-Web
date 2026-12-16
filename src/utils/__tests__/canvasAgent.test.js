@@ -9,10 +9,11 @@ import {
 } from '../canvasAgent.js';
 import { createCopilotSession } from '../copilotSession.js';
 
-function makeDevice({ angle = 0, scale = 1, bezel = 'pixel9' } = {}) {
+function makeDevice({ angle = 0, scale = 1, bezel = 'pixel9', chrome = {} } = {}) {
   return {
     glintRole: 'framed-screenshot',
     glintFrameId: bezel,
+    glintChrome: chrome,
     glintLayoutW: 400,
     glintLayoutH: 800,
     scaleX: scale,
@@ -60,6 +61,16 @@ describe('canvasAgent', () => {
     expect(state.frameCount).toBe(1);
     expect(state.frames[0].device.scalePct).toBe(50);
     expect(state.frames[0].device.angle).toBe(10);
+    expect(state.frames[0].device.statusBarEnabled).toBe(false);
+    expect(state.frames[0].device.statusBarTheme).toBe('dark');
+  });
+
+  it('reports each frame device status bar chrome', () => {
+    const d0 = makeDevice();
+    const d1 = makeDevice({ chrome: { statusBarEnabled: true, statusBarTheme: 'light' } });
+    const state = getEditorState(makeCtx([d0, d1]));
+    expect(state.frames[0].device).toMatchObject({ statusBarEnabled: false, statusBarTheme: 'dark' });
+    expect(state.frames[1].device).toMatchObject({ statusBarEnabled: true, statusBarTheme: 'light' });
   });
 
   it('selects frames and sets center-aware angle/scale', () => {

@@ -378,8 +378,6 @@ export default function Editor() {
     },
     patchScreenshotStyleOnFrame: async (patch, frameIndex) => {
       pushHistoryRef.current();
-      const next = { ...screenshotStyleRef.current, ...patch };
-      setScreenshotStyle(next);
       const frame = framesRef.current[frameIndex];
       const canvas = frame ? canvasMapRef.current[frame.id] : null;
       if (!canvas) return { ok: false, error: 'no_canvas' };
@@ -387,8 +385,11 @@ export default function Editor() {
         .getObjects()
         .filter((o) => o.glintRole === 'framed-screenshot' || o.glintRole === 'screenshot');
       for (const obj of [...targets]) {
-        await restyleScreenshot(obj, next);
+        // Merge onto the frame's own chrome; the board default stays put so
+        // other frames keep their status bar / chrome.
+        await restyleScreenshot(obj, patch);
       }
+      canvas.requestRenderAll?.();
       markDirty();
       return { ok: true, frameIndex, patch };
     },
@@ -932,6 +933,22 @@ export default function Editor() {
     });
   }, [markDirty]);
   patchScreenshotStyleRef.current = handleScreenshotStyleChange;
+
+  /** Per-frame status-bar override from the Device tab (active artboard only). */
+  const handleFrameScreenshotStyleChange = useCallback(async (patch, frameIndex) => {
+    const frame = framesRef.current[frameIndex];
+    const canvas = frame ? canvasMapRef.current[frame.id] : null;
+    if (!canvas) return false;
+    markDirty();
+    const targets = canvas
+      .getObjects()
+      .filter((o) => o.glintRole === 'framed-screenshot' || o.glintRole === 'screenshot');
+    for (const obj of [...targets]) {
+      await restyleScreenshot(obj, patch);
+    }
+    canvas.requestRenderAll?.();
+    return true;
+  }, [markDirty]);
 
   /** Apply bezel to one artboard frame. Returns whether anything ran. */
   const applyBezelToFrameIndex = useCallback(async (frameIndex, frameId) => {
@@ -1904,6 +1921,8 @@ export default function Editor() {
               onFrameHighlight={setDeviceFrame}
               screenshotStyle={screenshotStyle}
               onScreenshotStyleChange={handleScreenshotStyleChange}
+              activeFrameIndex={activeIndex}
+              onFrameScreenshotStyleChange={handleFrameScreenshotStyleChange}
               fontFamily={fontFamily}
               onFontFamilyChange={setFontFamily}
               onAddText={handleAddText}

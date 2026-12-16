@@ -36,6 +36,11 @@ const RIGHT_TABS = [
   { id: 'design', label: 'Design' },
 ];
 
+const STATUS_BAR_THEME_OPTIONS = [
+  { id: 'light', label: 'Light' },
+  { id: 'dark', label: 'Dark' },
+];
+
 function Section({ title, children }) {
   return (
     <section className="space-y-2.5">
@@ -124,6 +129,8 @@ export default function PropertiesPanel({
   onFrameHighlight,
   screenshotStyle,
   onScreenshotStyleChange,
+  activeFrameIndex = 0,
+  onFrameScreenshotStyleChange,
   fontFamily,
   onFontFamilyChange,
   onAddText,
@@ -164,6 +171,7 @@ export default function PropertiesPanel({
   const [orbitYaw, setOrbitYaw] = useState(0);
   const [orbitPitch, setOrbitPitch] = useState(0);
   const [orbitRoll, setOrbitRoll] = useState(0);
+  const [frameBarState, setFrameBarState] = useState({ canvas: null, frameIndex: -1, values: null });
   const live3dOk = typeof window !== 'undefined' && webglAvailable();
 
   const syncDeviceSize = (obj) => {
@@ -382,6 +390,26 @@ export default function PropertiesPanel({
     typeof selection.obj.fill === 'string';
   const graphicFills = selection?.obj?.glintFills || { a: '#FF6B4A', b: '#FFD166', c: '#FFFFFF' };
   const style = { ...DEFAULT_SCREENSHOT_STYLE, ...screenshotStyle };
+  const activeShot = (canvas?.getObjects?.() || []).find(
+    (obj) => obj.glintRole === 'framed-screenshot' || obj.glintRole === 'screenshot',
+  ) || null;
+  const activeChrome = activeShot?.glintChrome || {};
+  const derivedFrameBar = {
+    enabled: activeChrome.statusBarEnabled ?? style.statusBarEnabled,
+    theme: activeChrome.statusBarTheme || style.statusBarTheme || 'dark',
+  };
+  const frameBarValues = frameBarState.canvas === canvas
+    && frameBarState.frameIndex === activeFrameIndex
+    && frameBarState.values
+    ? frameBarState.values
+    : derivedFrameBar;
+  const frameBarAvailable = !!activeShot && typeof onFrameScreenshotStyleChange === 'function';
+  const frameNumber = Math.max(0, activeFrameIndex) + 1;
+
+  // Drop the optimistic per-frame value when the active frame or selection moves.
+  useEffect(() => {
+    setFrameBarState({ canvas: null, frameIndex: -1, values: null });
+  }, [canvas, activeFrameIndex, frame, selection?.obj]);
 
   const handleInsertGraphic = async (src) => {
     const c = canvasRef.current;
@@ -441,6 +469,40 @@ export default function PropertiesPanel({
   };
 
   const patchStyle = (patch) => onScreenshotStyleChange?.(patch);
+
+  /** Board-wide status-bar controls: keep the active frame's optimistic value in sync. */
+  const patchBoardBar = (patch) => {
+    if (onScreenshotStyleChange) {
+      setFrameBarState({
+        canvas,
+        frameIndex: activeFrameIndex,
+        values: {
+          ...frameBarValues,
+          // A board-wide change restyles every frame with the board chrome, so the
+          // active frame's theme follows the board theme too.
+          ...(patch.statusBarEnabled !== undefined
+            ? { enabled: patch.statusBarEnabled, theme: style.statusBarTheme || 'dark' }
+            : {}),
+          ...(patch.statusBarTheme !== undefined ? { theme: patch.statusBarTheme } : {}),
+        },
+      });
+    }
+    patchStyle(patch);
+  };
+
+  /** Per-frame override: restyles only the active frame's screenshot chrome. */
+  const patchFrameBar = async (patch) => {
+    setFrameBarState({
+      canvas,
+      frameIndex: activeFrameIndex,
+      values: { ...frameBarValues, ...patch },
+    });
+    try {
+      await onFrameScreenshotStyleChange?.(patch, activeFrameIndex);
+    } finally {
+      setFrameBarState({ canvas: null, frameIndex: -1, values: null });
+    }
+  };
 
   const CField = ({ label, value, onChange }) => (
     <ColorField label={label} value={value} onChange={onChange} getCanvases={getCanvases} />
@@ -589,7 +651,7 @@ export default function PropertiesPanel({
                   role="switch"
                   aria-checked={!!style.statusBarEnabled}
                   data-glint-agent="status-bar-toggle"
-                  onClick={() => patchStyle({ statusBarEnabled: !style.statusBarEnabled })}
+                  onClick={() => patchBoardBar({ statusBarEnabled: !style.statusBarEnabled })}
                   className={`relative w-9 h-5 rounded-full transition-colors shrink-0 ${
                     style.statusBarEnabled ? 'bg-glint-accent' : 'bg-glint-border'
                   }`}
@@ -606,15 +668,13 @@ export default function PropertiesPanel({
               </p>
               {style.statusBarEnabled ? (
                 <div className="flex gap-1.5">
-                  {[
-                    { id: 'light', label: 'Light' },
-                    { id: 'dark', label: 'Dark' },
-                  ].map((opt) => (
+                  {STATUS_BAR_THEME_OPTIONS.map((opt) => (
                     <button
                       key={opt.id}
                       type="button"
                       data-glint-agent={`status-bar-theme:${opt.id}`}
-                      onClick={() => patchStyle({ statusBarTheme: opt.id })}
+                      aria-pressed={(style.statusBarTheme || 'dark') === opt.id}
+                      onClick={() => patchBoardBar({ statusBarTheme: opt.id })}
                       className={`flex-1 py-1.5 rounded-lg text-[11px] font-medium transition-colors ${
                         (style.statusBarTheme || 'dark') === opt.id
                           ? 'bg-glint-accent text-glint-text-on-accent'
@@ -626,6 +686,56 @@ export default function PropertiesPanel({
                   ))}
                 </div>
               ) : null}
+
+              <div className="pt-2.5 mt-2.5 border-t border-glint-border/70 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-glint-text-secondary">
+                    Frame {frameNumber} only
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={!!frameBarValues.enabled}
+                    aria-label={`Status bar on Frame ${frameNumber} only`}
+                    data-glint-agent="frame-status-bar-toggle"
+                    disabled={!frameBarAvailable}
+                    onClick={() => patchFrameBar({ statusBarEnabled: !frameBarValues.enabled })}
+                    className={`relative w-9 h-5 rounded-full transition-colors shrink-0 disabled:opacity-40 ${
+                      frameBarValues.enabled ? 'bg-glint-accent' : 'bg-glint-border'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform ${
+                        frameBarValues.enabled ? 'translate-x-4' : ''
+                      }`}
+                    />
+                  </button>
+                </div>
+                <p className="text-[10px] text-glint-text-tertiary">
+                  Override the board setting on Frame {frameNumber} only — other frames keep their own status bar.
+                </p>
+                {frameBarValues.enabled ? (
+                  <div className="flex gap-1.5">
+                    {STATUS_BAR_THEME_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        data-glint-agent={`frame-status-bar-theme:${opt.id}`}
+                        aria-pressed={frameBarValues.theme === opt.id}
+                        disabled={!frameBarAvailable}
+                        onClick={() => patchFrameBar({ statusBarTheme: opt.id })}
+                        className={`flex-1 py-1.5 rounded-lg text-[11px] font-medium transition-colors disabled:opacity-40 ${
+                          frameBarValues.theme === opt.id
+                            ? 'bg-glint-accent text-glint-text-on-accent'
+                            : 'bg-glint-surface-2 text-glint-text-secondary hover:text-glint-text'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
             </Section>
 
             <Section title="Screenshot fit">
