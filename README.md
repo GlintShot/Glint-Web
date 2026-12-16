@@ -38,6 +38,8 @@ npm run dev
 
 Open http://localhost:5173
 
+Checks: `npm test` · `npm run lint` · `npm run build` · `npm run check:copilot` (live editor ↔ MCP bridge; needs sibling `Glint-MCP` installed and `npx playwright install chromium`).
+
 ## Stack
 
 React 19 · Vite · Tailwind CSS 4 · Fabric.js · JSZip
