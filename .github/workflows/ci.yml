@@ -1,0 +1,76 @@
+name: Glint Web CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Lint, test, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+  copilot-e2e:
+    name: Copilot live-link E2E
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out Glint MCP
+        run: git clone --depth 1 https://github.com/GlintShot/Glint-MCP.git "$GITHUB_WORKSPACE/../Glint-MCP"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Web dependencies
+        run: npm ci
+
+      - name: Install MCP dependencies
+        run: cd "$GITHUB_WORKSPACE/../Glint-MCP" && npm ci
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Copilot live-link E2E
+        env:
+          GLINT_MCP_DIR: ${{ github.workspace }}/../Glint-MCP
+          GLINT_E2E_OUT: ${{ runner.temp }}/glint-copilot-e2e
+        run: npm run check:copilot
+
+      - name: Upload E2E evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: copilot-e2e
+          path: ${{ runner.temp }}/glint-copilot-e2e
+          retention-days: 14
+          if-no-files-found: ignore
