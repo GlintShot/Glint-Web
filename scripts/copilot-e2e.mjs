@@ -250,6 +250,35 @@ async function waitBar(page, label, timeoutMs = 25000) {
   );
 }
 
+async function barsNow(page) {
+  const snap = await pageSnapshot(page);
+  return (snap?.editor?.state?.frames || []).map((frame) => ({
+    enabled: !!frame.device?.statusBarEnabled,
+    theme: frame.device?.statusBarTheme || 'dark',
+  }));
+}
+
+async function waitBars(page, predicate, label, timeoutMs = 25000) {
+  const started = Date.now();
+  let bars = await barsNow(page);
+  while (Date.now() - started < timeoutMs) {
+    if (predicate(bars)) return bars;
+    await sleep(200);
+    bars = await barsNow(page);
+  }
+  throw new Error(`${label}: status bars did not settle: ${JSON.stringify(bars)}`);
+}
+
+async function waitActiveIndex(page, index, timeoutMs = 15000) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    const snap = await pageSnapshot(page);
+    if (snap?.editor?.state?.activeIndex === index) return true;
+    await sleep(200);
+  }
+  throw new Error(`active frame did not move to ${index}`);
+}
+
 const pageErrors = [];
 const boards = {};
 
@@ -472,6 +501,134 @@ async function main() {
     { pass: { ok: pass.data.ok, tabId: pass.data.tabId, error: pass.data.error }, Aangles: A3, Bangles: B3 },
   );
   await shot(A.page, '03-after-board-pass-A');
+
+  // 3b. Per-frame status bar overrides: agent frameIndex path + Device-tab controls.
+  const bars0 = await waitBars(A.page, (bars) => bars.length >= 3 && bars.every((bar) => !bar.enabled), 'initial status bars off');
+  check('frames start without status bars', bars0.every((bar) => !bar.enabled), { bars: bars0 });
+
+  const frameBarDispatch = await callTool('glint_editor_dispatch', {
+    tabId: A.tabId,
+    op: 'setScreenshotStyle',
+    args: { frameIndex: 2, statusBarEnabled: true, statusBarTheme: 'light' },
+    paceMs: 0,
+  });
+  const bars1 = await waitBars(
+    A.page,
+    (bars) => bars[2]?.enabled === true && bars[2]?.theme === 'light' && bars.every((bar, i) => i === 2 || !bar.enabled),
+    'agent Frame 3 status bar',
+  );
+  check(
+    'agent per-frame status bar applies to Frame 3 only',
+    frameBarDispatch.data.ok === true
+      && frameBarDispatch.data.frameIndex === 2
+      && bars1[2].enabled
+      && bars1[2].theme === 'light'
+      && bars1.filter((bar) => bar.enabled).length === 1,
+    { dispatch: { ok: frameBarDispatch.data.ok, error: frameBarDispatch.data.error, frameIndex: frameBarDispatch.data.frameIndex }, bars: bars1 },
+  );
+
+  const select3 = await callTool('glint_editor_dispatch', {
+    tabId: A.tabId,
+    op: 'selectFrame',
+    args: { frameIndex: 2 },
+    paceMs: 0,
+  });
+  await waitActiveIndex(A.page, 2);
+  await A.page.locator('[data-glint-agent="tab-device"]').first().click();
+  await A.page.waitForFunction(
+    () => document.querySelector('[data-glint-agent="frame-status-bar-toggle"]')?.getAttribute('aria-checked') === 'true',
+    null,
+    { timeout: 12000 },
+  );
+  const frame3Ui = {
+    selected: select3.data.ok === true,
+    label: await A.page.getByText('Frame 3 only', { exact: true }).count(),
+    lightPressed: await A.page.locator('[data-glint-agent="frame-status-bar-theme:light"]').getAttribute('aria-pressed').catch(() => null),
+    boardChecked: await A.page.locator('[data-glint-agent="status-bar-toggle"]').getAttribute('aria-checked'),
+  };
+  check(
+    'Device tab shows Frame 3 override while the board switch stays off',
+    frame3Ui.selected && frame3Ui.label > 0 && frame3Ui.lightPressed === 'true' && frame3Ui.boardChecked === 'false',
+    frame3Ui,
+  );
+
+  // Board-wide switch restyles every frame and resets the active frame's optimistic value.
+  await A.page.locator('[data-glint-agent="status-bar-toggle"]').first().click();
+  const bars2 = await waitBars(A.page, (bars) => bars.every((bar) => bar.enabled), 'board status bar on');
+  const frame3AfterBoard = await A.page.locator('[data-glint-agent="frame-status-bar-toggle"]').getAttribute('aria-checked');
+  check(
+    'board switch enables the status bar on every frame',
+    bars2.every((bar) => bar.enabled && bar.theme === 'dark') && frame3AfterBoard === 'true',
+    { bars: bars2, frame3AfterBoard },
+  );
+
+  // Select Frame 2, turn its per-frame switch off; the board switch stays on.
+  await callTool('glint_editor_dispatch', {
+    tabId: A.tabId,
+    op: 'selectFrame',
+    args: { frameIndex: 1 },
+    paceMs: 0,
+  });
+  await waitActiveIndex(A.page, 1);
+  await A.page.locator('[data-glint-agent="tab-device"]').first().click();
+  await A.page.waitForFunction(
+    () => document.querySelector('[data-glint-agent="frame-status-bar-toggle"]')?.getAttribute('aria-checked') === 'true',
+    null,
+    { timeout: 12000 },
+  );
+  await A.page.locator('[data-glint-agent="frame-status-bar-toggle"]').first().click();
+  const bars3 = await waitBars(
+    A.page,
+    (bars) => bars[1] && !bars[1].enabled && bars.every((bar, i) => i === 1 || bar.enabled),
+    'Frame 2 status bar off',
+  );
+  const boardStillOn = await A.page.locator('[data-glint-agent="status-bar-toggle"]').getAttribute('aria-checked');
+  check(
+    'per-frame switch turns Frame 2 off while the board stays on',
+    bars3[1].enabled === false
+      && bars3.filter((bar) => bar.enabled).length === bars3.length - 1
+      && boardStillOn === 'true',
+    { bars: bars3, boardStillOn },
+  );
+
+  // Turn Frame 2 back on and switch only its theme to Light; the board theme stays Dark.
+  await A.page.locator('[data-glint-agent="frame-status-bar-toggle"]').first().click();
+  await waitBars(A.page, (bars) => bars.every((bar) => bar.enabled), 'Frame 2 status bar back on');
+  await A.page.locator('[data-glint-agent="frame-status-bar-theme:light"]').first().click();
+  const bars4 = await waitBars(
+    A.page,
+    (bars) => bars[1]?.theme === 'light' && bars[0]?.theme === 'dark' && bars[2]?.theme === 'dark',
+    'Frame 2 light status bar',
+  );
+  const boardDark = await A.page.locator('[data-glint-agent="status-bar-theme:dark"]').first().getAttribute('aria-pressed');
+  check(
+    'per-frame Light theme overrides Frame 2 only; the board theme stays Dark',
+    bars4[1].enabled
+      && bars4[1].theme === 'light'
+      && bars4.filter((bar) => bar.theme === 'light').length === 1
+      && boardDark === 'true',
+    { bars: bars4, boardDark },
+  );
+  await A.page.waitForFunction(
+    () => document.querySelector('[data-glint-agent="frame-status-bar-theme:light"]')?.getAttribute('aria-pressed') === 'true'
+      && document.querySelector('[data-glint-agent="frame-status-bar-theme:dark"]')?.getAttribute('aria-pressed') === 'false'
+      && document.querySelector('[data-glint-agent="status-bar-theme:dark"]')?.getAttribute('aria-pressed') === 'true',
+    null,
+    { timeout: 10000 },
+  );
+  const uiAfterLight = await A.page.evaluate(() => ({
+    frameLight: document.querySelector('[data-glint-agent="frame-status-bar-theme:light"]')?.getAttribute('aria-pressed'),
+    frameDark: document.querySelector('[data-glint-agent="frame-status-bar-theme:dark"]')?.getAttribute('aria-pressed'),
+    boardDark: document.querySelector('[data-glint-agent="status-bar-theme:dark"]')?.getAttribute('aria-pressed'),
+  }));
+  check(
+    'per-frame controls show Frame 2 Light while board controls stay Dark',
+    uiAfterLight.frameLight === 'true' && uiAfterLight.frameDark === 'false' && uiAfterLight.boardDark === 'true',
+    uiAfterLight,
+  );
+  // Let the button color transitions settle before capturing evidence.
+  await sleep(250);
+  await shot(A.page, '03b-statusbar-overrides');
 
   // 4. Pause blocks the agent and retitles the tab; Play resumes.
   await A.page.locator('[aria-label="Pause"]').first().click();
