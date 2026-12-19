@@ -1,6 +1,6 @@
 # Glint Web
 
-[![Use Glint](https://img.shields.io/badge/Use%20Glint-Open%20editor-c9a227?style=for-the-badge&labelColor=1a1c1f)](https://glint-f0h.pages.dev)
+[![Use Glint](https://img.shields.io/badge/Use%20Glint-Open%20editor-c9a227?style=for-the-badge&labelColor=1a1c1f)](https://glintshot.pages.dev)
 
 **The browser editor for store screenshots.**
 
