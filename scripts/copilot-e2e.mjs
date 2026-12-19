@@ -487,7 +487,41 @@ async function main() {
   );
 
   // 3. Board pass copies the source frame pose across all frames of A.
-  const pass = await callTool('glint_editor_board_pass', { tabId: A.tabId, sourceIndex: 0, paceMs: 320 });
+  // The agent's multi-cursor presence: a lone leader carries two wing cursors, then
+  // fans out one cursor per frame as the pass walks the board.
+  const passPromise = callTool('glint_editor_board_pass', { tabId: A.tabId, sourceIndex: 0, paceMs: 320 });
+  let wingSeen = false;
+  try {
+    await A.page.waitForFunction(
+      () => document.querySelectorAll('.glint-agent-cursor--lead').length === 1
+        && document.querySelectorAll('.glint-agent-cursor--echo-1').length === 1
+        && document.querySelectorAll('.glint-agent-cursor--echo-2').length === 1,
+      null,
+      { timeout: 2500 },
+    );
+    wingSeen = true;
+  } catch {
+    /* reported by the check below */
+  }
+  if (wingSeen) await shot(A.page, '03-multicursor-wings-A');
+  try {
+    await A.page.waitForFunction(
+      () => document.querySelectorAll('.glint-agent-cursor--lead').length >= 2,
+      null,
+      { timeout: 3500 },
+    );
+  } catch {
+    /* reported by the check below */
+  }
+  const fanout = await A.page.evaluate(() => ({
+    leads: document.querySelectorAll('.glint-agent-cursor--lead').length,
+    echoes: document.querySelectorAll('.glint-agent-cursor--echo-1, .glint-agent-cursor--echo-2').length,
+    labels: [...document.querySelectorAll('.glint-agent-cursor-label')].map((el) => el.textContent),
+  }));
+  await shot(A.page, '03-multicursor-board-pass-A');
+  check('agent shows two wing cursors beside a lone leader', wingSeen, fanout);
+  check('agent fans out one cursor per frame during board pass', fanout.leads >= 2 && fanout.echoes === 0, fanout);
+  const pass = await passPromise;
   await sleep(450);
   const A3 = await anglesNow(A.page);
   const B3 = await anglesNow(B.page);

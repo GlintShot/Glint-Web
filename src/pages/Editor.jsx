@@ -72,6 +72,11 @@ import { parseGlint, isGlintFile } from '../utils/projectPack';
 import CopyToFrameModal from '../components/CopyToFrameModal';
 import CopilotBar from '../components/CopilotBar';
 import AgentCursor from '../components/AgentCursor';
+import {
+  shouldResetAgentCursors,
+  upsertAgentCursor,
+  withEchoCursors,
+} from '../utils/agentCursors';
 import { copySelectionToFrame, moveSelectionToFrame } from '../utils/copyObjectToFrame';
 import { installCrossFrameObjectDrag } from '../utils/crossFrameObjectDrag';
 import {
@@ -416,17 +421,14 @@ export default function Editor() {
     });
   }, [copilot]);
 
-  const [agentCursor, setAgentCursor] = useState({
-    visible: false,
-    x: 0,
-    y: 0,
-    label: '',
-    busy: false,
-    clicking: false,
-  });
+  const [agentCursors, setAgentCursors] = useState([]);
 
   useEffect(() => {
+    let alive = true;
+    let active = false;
     let hideTimer = null;
+    let agentOp = null;
+    let agentPhase = null;
 
     const clearHide = () => {
       if (hideTimer) {
@@ -437,12 +439,15 @@ export default function Editor() {
 
     const hideCursor = () => {
       clearHide();
-      setAgentCursor((c) => ({ ...c, visible: false, busy: false, clicking: false, label: '' }));
+      active = false;
+      agentOp = null;
+      agentPhase = null;
+      setAgentCursors([]);
     };
 
     const moveToUi = (uiTarget, label, busy, opts = {}) => {
       if (!uiTarget) return false;
-      const { click = false, onlyIfAriaChecked = null } = opts;
+      const { click = false, onlyIfAriaChecked = null, reset = false } = opts;
 
       // Open the matching right-rail tab so the control exists in the DOM.
       if (uiTarget.startsWith('device-frame:') || uiTarget.startsWith('status-bar-')) {
@@ -454,18 +459,21 @@ export default function Editor() {
       }
 
       const place = () => {
+        if (!alive || !active) return;
         const el = document.querySelector(`[data-glint-agent="${uiTarget}"]`);
         if (!el) return;
         el.scrollIntoView({ behavior: 'instant', block: 'nearest', inline: 'nearest' });
         const r = el.getBoundingClientRect();
-        setAgentCursor({
-          visible: true,
+        const next = {
+          id: `ui:${uiTarget}`,
           x: r.left + r.width * 0.5,
           y: r.top + r.height * 0.5,
           label: label || '',
           busy: !!busy,
           clicking: !!click,
-        });
+          tone: 'lead',
+        };
+        setAgentCursors((prev) => upsertAgentCursor(reset ? [] : prev, next));
         el.classList.add('glint-agent-target');
         setTimeout(() => el.classList.remove('glint-agent-target'), 280);
 
@@ -488,31 +496,35 @@ export default function Editor() {
       return true;
     };
 
-    const moveToArtboard = (frameIndex, label, busy, clicking = false) => {
+    const moveToArtboard = (frameIndex, label, busy, clicking = false, reset = false) => {
       if (frameIndex == null || frameIndex < 0) return;
       const col = document.querySelector(`[data-frame-index="${frameIndex}"]`);
       if (!col) return;
       col.scrollIntoView({ behavior: 'instant', inline: 'center', block: 'nearest' });
 
       const place = () => {
+        if (!alive || !active) return;
         const art =
           col.querySelector('[data-frame-artboard]') || col;
         const r = art.getBoundingClientRect();
         // Tip on the device area (slightly above center)
-        setAgentCursor({
-          visible: true,
+        const next = {
+          id: `frame:${frameIndex}`,
           x: r.left + r.width * 0.5,
           y: r.top + r.height * 0.38,
           label: label || '',
           busy: !!busy,
           clicking: !!clicking,
-        });
+          tone: 'lead',
+        };
+        setAgentCursors((prev) => upsertAgentCursor(reset ? [] : prev, next));
       };
 
       requestAnimationFrame(() => requestAnimationFrame(place));
     };
 
     const unsub = copilot.session.subscribe((ev) => {
+      if (!alive) return;
       if (!copilot.session.enabled || copilot.session.paused) {
         hideCursor();
         return;
@@ -524,24 +536,33 @@ export default function Editor() {
       // Agent finished / aborted / errored → hide (telepresence only while acting)
       if (ev?.phase === 'done' || ev?.phase === 'aborted' || ev?.phase === 'error') {
         clearHide();
+        agentOp = null;
+        agentPhase = ev.phase;
+        if (ev.phase !== 'done') active = false;
         hideTimer = setTimeout(hideCursor, 120);
         return;
       }
       if (ev?.phase === 'select' || ev?.phase === 'apply') {
         clearHide();
+        active = true;
+        const reset = shouldResetAgentCursors(agentOp, agentPhase, ev);
+        if (ev.phase === 'select') agentOp = ev.op || null;
+        agentPhase = ev.phase;
         const clicking = ev.phase === 'apply';
         if (ev.uiTarget) {
           moveToUi(ev.uiTarget, ev.label || '', true, {
             click: clicking && ev.uiClick !== false,
             onlyIfAriaChecked: ev.onlyIfAriaChecked ?? null,
+            reset,
           });
         } else if (typeof ev.frameIndex === 'number') {
-          moveToArtboard(ev.frameIndex, ev.label || '', true, clicking);
+          moveToArtboard(ev.frameIndex, ev.label || '', true, clicking, reset);
         }
       }
     });
 
     return () => {
+      alive = false;
       clearHide();
       unsub();
     };
@@ -1720,12 +1741,8 @@ export default function Editor() {
           />
 
           <AgentCursor
-            visible={agentCursor.visible && copilot.enabled}
-            x={agentCursor.x}
-            y={agentCursor.y}
-            label={agentCursor.label}
-            busy={agentCursor.busy}
-            clicking={agentCursor.clicking}
+            visible={copilot.enabled}
+            cursors={withEchoCursors(agentCursors)}
           />
 
           <div

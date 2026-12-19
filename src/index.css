@@ -530,6 +530,43 @@ select:disabled {
   z-index: 1;
   animation: glint-agent-ripple 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
+/* Wing cursors: a lone leader carries two tinted, trailing followers. */
+.glint-agent-cursor--echo-1 {
+  filter: hue-rotate(135deg) saturate(0.92) brightness(1.16);
+  opacity: 0.82;
+  transition-duration: 0.16s;
+  transition-delay: 0.02s;
+}
+.glint-agent-cursor--echo-2 {
+  filter: hue-rotate(228deg) saturate(0.86) brightness(1.14);
+  opacity: 0.68;
+  transition-duration: 0.22s;
+  transition-delay: 0.04s;
+}
+.glint-agent-cursor--echo-1 .glint-agent-cursor-ripple,
+.glint-agent-cursor--echo-2 .glint-agent-cursor-ripple {
+  animation-fill-mode: both;
+}
+.glint-agent-cursor--echo-1 .glint-agent-cursor-ripple {
+  animation-delay: 70ms;
+}
+.glint-agent-cursor--echo-2 .glint-agent-cursor-ripple {
+  animation-delay: 130ms;
+}
+.glint-agent-cursor--echo-1 .glint-agent-cursor-core.is-clicking {
+  animation-delay: 55ms;
+}
+.glint-agent-cursor--echo-2 .glint-agent-cursor-core.is-clicking {
+  animation-delay: 105ms;
+}
+.glint-agent-cursor--echo-1 .glint-agent-cursor-ring,
+.glint-agent-cursor--echo-1 .glint-agent-cursor-glow {
+  animation-delay: 90ms;
+}
+.glint-agent-cursor--echo-2 .glint-agent-cursor-ring,
+.glint-agent-cursor--echo-2 .glint-agent-cursor-glow {
+  animation-delay: 160ms;
+}
 .glint-agent-cursor-label {
   position: absolute;
   left: 26px;

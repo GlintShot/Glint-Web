@@ -1,6 +1,8 @@
 /**
- * Copilot agent cursor - tip-aligned Glint pointer (visible only while agent acts).
- * Asset: /graphics/icons/agent-cursor.svg — tip hotspot at (5, 2).
+ * Copilot agent cursors - tip-aligned Glint pointers (visible only while the agent acts).
+ * A lone leader carries two trailing wing cursors; board-wide actions fan out one
+ * cursor per target (see utils/agentCursors.js). Asset: /graphics/icons/agent-cursor.svg,
+ * tip hotspot at (5, 2).
  */
 import { useEffect, useState } from 'react';
 
@@ -8,15 +10,20 @@ const HOTSPOT_X = 5;
 const HOTSPOT_Y = 2;
 const CURSOR_SRC = '/graphics/icons/agent-cursor.svg';
 
-export default function AgentCursor({ visible, x, y, label, busy, clicking }) {
+export default function AgentCursors({ visible, cursors }) {
+  if (!visible || !Array.isArray(cursors) || !cursors.length) return null;
+  return cursors.map((cursor) => <AgentCursorGlyph key={cursor.id} {...cursor} />);
+}
+
+function AgentCursorGlyph({ x, y, label, busy, clicking, tone = 'lead' }) {
   const [tapBurst, setTapBurst] = useState(0);
 
   useEffect(() => {
-    if (!clicking || !visible) return;
+    if (!clicking) return;
     setTapBurst((n) => n + 1);
-  }, [clicking, visible, x, y]);
+  }, [clicking, x, y]);
 
-  if (!visible || x == null || y == null) return null;
+  if (x == null || y == null) return null;
 
   const coreClass = [
     'glint-agent-cursor-core',
@@ -28,11 +35,11 @@ export default function AgentCursor({ visible, x, y, label, busy, clicking }) {
 
   return (
     <div
-      className="glint-agent-cursor pointer-events-none fixed z-[80]"
+      className={`glint-agent-cursor glint-agent-cursor--${tone} pointer-events-none fixed z-[80]`}
       style={{
         transform: `translate3d(${x - HOTSPOT_X}px, ${y - HOTSPOT_Y}px, 0)`,
       }}
-      aria-hidden
+      aria-hidden="true"
     >
       <div className={coreClass}>
         <img
